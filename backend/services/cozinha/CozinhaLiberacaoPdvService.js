@@ -234,7 +234,8 @@ async function validarLiberacaoPdv({ pedidoId, empresaId } = {}, opts = {}) {
     throw err;
   }
   const pedidoRow = await sqliteGet(db, `
-    SELECT id, empresa_id, status
+    SELECT id, empresa_id, status,
+           ${await colunaExiste(db, 'pedidos', 'observacao') ? 'observacao' : 'NULL AS observacao'}
     FROM pedidos
     WHERE id = ?
   `, [pedido]);
@@ -249,6 +250,12 @@ async function validarLiberacaoPdv({ pedidoId, empresaId } = {}, opts = {}) {
     err.statusCode = 409;
     err.codigo = 'PEDIDO_CANCELADO';
     throw err;
+  }
+
+  // Venda por valor é um fluxo comercial independente da cozinha.
+  // A origem persistida identifica o pedido antes de qualquer consulta de KDS ou ledger.
+  if (String(pedidoRow.observacao || '').trim().toUpperCase() === 'VENDA_POR_VALOR_PASTEIS') {
+    return { liberado: true, pendencias: [], origem: 'VENDA_POR_VALOR_PASTEIS' };
   }
 
   if (!await tabelaExiste(db, 'pedidos_itens')) {

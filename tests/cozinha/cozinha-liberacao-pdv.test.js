@@ -53,7 +53,8 @@ async function schema(db) {
   await run(db, `CREATE TABLE pedidos (
     id INTEGER PRIMARY KEY,
     empresa_id INTEGER NOT NULL,
-    status TEXT DEFAULT 'PEDIDO'
+    status TEXT DEFAULT 'PEDIDO',
+    observacao TEXT
   )`);
   await run(db, `CREATE TABLE pedidos_itens (
     id INTEGER PRIMARY KEY,
@@ -186,6 +187,78 @@ async function assertBloqueado(db, pedidoId) {
 }
 
 describe('Liberação Cozinha → PDV', () => {
+  it('Venda por valor funciona sem tabela, turno ou mesa da cozinha', async () => {
+    const db = await openDb();
+    await run(db, `CREATE TABLE pedidos (
+      id INTEGER PRIMARY KEY,
+      empresa_id INTEGER NOT NULL,
+      status TEXT DEFAULT 'PEDIDO',
+      observacao TEXT
+    )`);
+    await run(db, `INSERT INTO pedidos (id, empresa_id, status, observacao)
+      VALUES (8, 1, 'PEDIDO', 'VENDA_POR_VALOR_PASTEIS')`);
+
+    assert.deepEqual(await validarLiberacaoPdv({ pedidoId: 8, empresaId: 1 }, { db }), {
+      liberado: true,
+      pendencias: [],
+      origem: 'VENDA_POR_VALOR_PASTEIS'
+    });
+    await close(db);
+  });
+
+  it('Venda por valor cancelada permanece bloqueada pelas regras comerciais', async () => {
+    const db = await openDb();
+    await run(db, `CREATE TABLE pedidos (
+      id INTEGER PRIMARY KEY,
+      empresa_id INTEGER NOT NULL,
+      status TEXT DEFAULT 'PEDIDO',
+      observacao TEXT
+    )`);
+    await run(db, `INSERT INTO pedidos (id, empresa_id, status, observacao)
+      VALUES (7, 1, 'CANCELADO', 'VENDA_POR_VALOR_PASTEIS')`);
+
+    await assert.rejects(
+      () => validarLiberacaoPdv({ pedidoId: 7, empresaId: 1 }, { db }),
+      (err) => err.statusCode === 409
+        && err.codigo === 'PEDIDO_CANCELADO'
+        && /cancelado/i.test(err.message)
+    );
+    await close(db);
+  });
+
+  it('Venda por valor é liberada sem retirada e não consulta pendências da cozinha', async () => {
+    const db = await openDb();
+    await schema(db);
+    await addPedidoItem(db, 9, 99);
+    await run(db, "UPDATE pedidos SET observacao = 'VENDA_POR_VALOR_PASTEIS' WHERE id = 9");
+    await adicionarRodada(db, 209, 'PENDENTE', 'PRONTA');
+    await adicionarItem(db, {
+      id: 309,
+      pedidoId: 9,
+      pedidoItemId: 99,
+      rodadaId: 209,
+      estado: 'PRONTO'
+    });
+
+    assert.deepEqual(await validarLiberacaoPdv({ pedidoId: 9, empresaId: 1 }, { db }), {
+      liberado: true,
+      pendencias: [],
+      origem: 'VENDA_POR_VALOR_PASTEIS'
+    });
+
+    const retiradaCount = await all(
+      db,
+      'SELECT COUNT(*) AS qtd FROM cozinha_retirada_itens'
+    );
+    const cancelamentoCount = await all(
+      db,
+      'SELECT COUNT(*) AS qtd FROM cozinha_cancelamento_itens'
+    );
+    assert.equal(retiradaCount[0].qtd, 0);
+    assert.equal(cancelamentoCount[0].qtd, 0);
+    await close(db);
+  });
+
   it('1. pedido comprovadamente sem cozinha é liberado', async () => {
     const db = await openDb();
     await schema(db);
@@ -337,6 +410,8 @@ describe('Liberação Cozinha → PDV', () => {
     const pedidos = fs.readFileSync(path.join(__dirname, '../../backend/rotas/pedidos.js'), 'utf8');
     const vendas = fs.readFileSync(path.join(__dirname, '../../backend/rotas/vendas.js'), 'utf8');
     const faturamento = fs.readFileSync(path.join(__dirname, '../../backend/services/faturamento/FaturamentoService.js'), 'utf8');
+    const operacional = fs.readFileSync(path.join(__dirname, '../../backend/services/pedido/PedidoOperacionalService.js'), 'utf8');
+    const liberacao = fs.readFileSync(path.join(__dirname, '../../backend/services/cozinha/CozinhaLiberacaoPdvService.js'), 'utf8');
     const mobile = fs.readFileSync(path.join(__dirname, '../../frontend/mobile-pedido/mobile-pedido.js'), 'utf8');
     const desktop = fs.readFileSync(path.join(__dirname, '../../frontend/erp/js/pedidos.js'), 'utf8');
 
@@ -346,6 +421,9 @@ describe('Liberação Cozinha → PDV', () => {
     assert.match(vendas, /pedido_id|pedidoId/);
     assert.match(vendas, /COZINHA_RETIRADA_PENDENTE/);
     assert.match(faturamento, /validarLiberacaoPdv/);
+    assert.match(operacional, /VENDA_POR_VALOR_PASTEIS/);
+    assert.match(operacional, /não resolve|não encaminhar|remanece fora/i);
+    assert.match(liberacao, /origem persistida/i);
     assert.match(mobile, /mensagemErroApi/);
     assert.match(desktop, /montarDiagnosticoPreparacao/);
   });

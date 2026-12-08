@@ -486,9 +486,10 @@ async function criar(body = {}, operadorId = null, opcoes = {}) {
         });
       }
 
+      // Venda por valor permanece fora do roteamento e não resolve destino da cozinha.
       // S07-3D — resolução de destino (origem + roteamento). Sem despacho ao KDS.
       // Destino/empresa arbitrários do body são ignorados. Falha de resolução não aborta o pedido.
-      if (origemCanal) {
+      if (origemCanal && String(cab.observacao || '').trim().toUpperCase() !== 'VENDA_POR_VALOR_PASTEIS') {
         try {
           const resolucao = await CozinhaResolucaoDestino.resolverDestinoPedido({
             empresaId,
