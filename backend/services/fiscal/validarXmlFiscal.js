@@ -6,6 +6,7 @@
 
 const path = require('path');
 const { validarIdentidadeICMSTot, round2 } = require('./modeloTotais');
+const { resolverSchemaNfe } = require('./nfeSchemaRegistry');
 
 function tag(xml, name) {
   const m = String(xml || '').match(new RegExp(`<${name}(?:\\s[^>]*)?>([^<]*)</${name}>`));
@@ -132,13 +133,22 @@ function validarAssinaturaEstrutura(xml) {
   };
 }
 
-function validarSchemaXsd(xml, { exigirAssinatura = false } = {}) {
+function validarSchemaXsd(xml, {
+  exigirAssinatura = false,
+  schemaPackageId = 'CDS_LOCAL_LEGACY_V4_00',
+  modeloDoc = '65',
+  versaoLeiaute = '4.00'
+} = {}) {
   const { spawnSync } = require('child_process');
   const fs = require('fs');
   const os = require('os');
-  const xsdPath = path.join(__dirname, '../../schemas/nfe_v4.00/nfe_v4.00.xsd');
+  const { schemaPath: xsdPath } = resolverSchemaNfe({
+    schemaPackageId,
+    modelo: modeloDoc,
+    versaoLeiaute
+  });
   if (!fs.existsSync(xsdPath)) {
-    return { ok: false, status: 'XSD_AUSENTE', erros: ['nfe_v4.00.xsd não encontrado'] };
+    return { ok: false, status: 'XSD_AUSENTE', erros: [`Schema não encontrado: ${schemaPackageId}`] };
   }
 
   const tmp = path.join(os.tmpdir(), `cds-nfce-validar-${Date.now()}.xml`);
@@ -192,13 +202,17 @@ for e in errs:
  * @param {string} args.xml
  * @param {'pre_assinatura'|'pos_assinatura'} [args.fase]
  * @param {string} [args.modeloDoc] '65' | '55'
+ * @param {string} [args.versaoLeiaute]
  * @param {boolean} [args.validarXsd]
+ * @param {string} [args.schemaPackageId] pacote explícito; sem ele, mantém o schema local legado
  */
 function validarXmlFiscal({
   xml,
   fase = 'pre_assinatura',
   modeloDoc = '65',
-  validarXsd = false
+  versaoLeiaute = '4.00',
+  validarXsd = false,
+  schemaPackageId = 'CDS_LOCAL_LEGACY_V4_00'
 } = {}) {
   if (!xml || typeof xml !== 'string') {
     const erro = new Error('XML fiscal ausente');
@@ -247,7 +261,10 @@ function validarXmlFiscal({
 
   if (validarXsd || fase === 'pos_assinatura') {
     resultado.checks.schema = validarSchemaXsd(xml, {
-      exigirAssinatura: fase === 'pos_assinatura'
+      exigirAssinatura: fase === 'pos_assinatura',
+      schemaPackageId,
+      modeloDoc,
+      versaoLeiaute
     });
   } else {
     resultado.checks.schema = 'ADIADO';

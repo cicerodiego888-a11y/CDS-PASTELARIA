@@ -1,12 +1,12 @@
 {
   "schema": "cds-electron-build-manifest/v1",
   "versao": "1.0.3",
-  "data": "2026-11-23T11:30:06.562Z",
-  "build": "2026-11-23T11:28:39.008Z",
-  "commit": "488c804",
+  "data": "2026-12-08T11:54:41.100Z",
+  "build": "2026-12-08T11:51:45.535Z",
+  "commit": "a7642da",
   "branch": "fix/p0-lentidao-cancelamento-nfce",
   "modulo": "erp",
-  "hashAppAsar": "9d12276c84a7883990f4e466a72ce8445efe6e082fdc96bf6b161bad0d93310c",
+  "hashAppAsar": "104b1f3cee661b9e12f79dfcbf77f1657e071ea1a2267543cdb1217437f8c638",
   "hashFrontend": "a39fc4af9b21f56e7a550667f6e3333e57bc6c5892a2d8ff2ac87083e0603e54",
   "hashBackend": "f6945fcbe2b4b9031e697ad6a2747891fb506f98780803134397f6c002f59412",
   "hashElectron": "0f5e00610e656cb332a6a5cb09fc74982ca229151687cdb6904ab2f39047cd61",
@@ -35,7 +35,7 @@
       "nfe",
       "muc"
     ],
-    "timestamp": "2026-11-23T11:30:06.562Z"
+    "timestamp": "2026-12-08T11:54:41.100Z"
   },
   "asarPath": "dist/erp/win-unpacked/resources/app.asar"
 }
