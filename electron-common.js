@@ -8,6 +8,15 @@ const os = require('os');
 const { tratarFalhaConexaoRemota, aplicarRecuperacaoModoLocal } = require('./electron-rede-recuperacao');
 const { iniciarConexaoClienteRemoto, confirmarModoLocalEmergencia } = require('./electron-rede-cliente');
 const {
+  obterPortaEfetiva,
+  montarUrlLogin: montarUrlLoginServidor,
+  aguardarListening,
+  carregarJanelaComRobustez,
+  obterPortaPreferida,
+  obterPortaKds,
+  encontrarPortaServidorDisponivel
+} = require('./electron-servidor');
+const {
   definirSessaoClienteRemoto,
   obterSessaoClienteRemoto,
   estaEmSessaoClienteRemoto
@@ -229,8 +238,7 @@ ipcMain.handle('rede-salvar-modo-estacao', async (_event, body = {}) => {
 });
 
 function obterPortaServidor() {
-  const porta = Number.parseInt(process.env.PORT, 10);
-  return Number.isFinite(porta) && porta > 0 ? porta : 3001;
+  return obterPortaPreferida(process.env);
 }
 
 function checarPortaLivre(porta) {
@@ -243,84 +251,9 @@ function checarPortaLivre(porta) {
 }
 
 async function encontrarPortaDisponivel(portaInicial, tentativas = 20) {
-  let portaAtual = portaInicial;
-  for (let i = 0; i < tentativas; i += 1) {
-    // eslint-disable-next-line no-await-in-loop
-    const livre = await checarPortaLivre(portaAtual);
-    if (livre) return portaAtual;
-    portaAtual += 1;
-  }
-  throw new Error(`Nenhuma porta disponível encontrada a partir de ${portaInicial}.`);
-}
-
-function carregarJanelaComRobustez(window, url, timeout = 20000) {
-  return new Promise((resolve, reject) => {
-    let finalizado = false;
-    const timer = setTimeout(() => finalizarComErro(new Error(`Timeout ao carregar ${url}`)), timeout);
-
-    function cleanup() {
-      clearTimeout(timer);
-      window.webContents.off('did-finish-load', onFinish);
-      window.webContents.off('did-fail-load', onFail);
-    }
-
-    function finalizarComSucesso() {
-      if (finalizado) return;
-      finalizado = true;
-      cleanup();
-      resolve();
-    }
-
-    function finalizarComErro(error) {
-      if (finalizado) return;
-      finalizado = true;
-      cleanup();
-      reject(error);
-    }
-
-    function onFinish() { finalizarComSucesso(); }
-
-    function onFail(event, errorCode, errorDescription, validatedURL, isMainFrame) {
-      if (!isMainFrame || errorCode === -3) return;
-      finalizarComErro(new Error(`${errorDescription || 'Falha ao carregar página'} (${errorCode}) em ${validatedURL || url}`));
-    }
-
-    window.webContents.on('did-finish-load', onFinish);
-    window.webContents.on('did-fail-load', onFail);
-    window.loadURL(url).catch((error) => {
-      const mensagem = String(error && error.message ? error.message : error);
-      if (!mensagem.includes('ERR_ABORTED')) finalizarComErro(error);
-    });
-  });
-}
-
-function aguardarListening(server, timeout = 15000) {
-  return new Promise((resolve, reject) => {
-    if (!server) {
-      reject(new Error('Servidor backend não foi inicializado.'));
-      return;
-    }
-    if (server.listening) {
-      resolve();
-      return;
-    }
-
-    const timer = setTimeout(() => {
-      cleanup();
-      reject(new Error('Servidor não entrou em listening a tempo.'));
-    }, timeout);
-
-    function cleanup() {
-      clearTimeout(timer);
-      server.off('listening', onListening);
-      server.off('error', onError);
-    }
-
-    function onListening() { cleanup(); resolve(); }
-    function onError(error) { cleanup(); reject(error); }
-
-    server.once('listening', onListening);
-    server.once('error', onError);
+  return encontrarPortaServidorDisponivel(portaInicial, checarPortaLivre, {
+    tentativas,
+    portaKds: obterPortaKds(process.env)
   });
 }
 
@@ -358,8 +291,7 @@ function iniciarBackendLocal(tituloJanela) {
       return aguardarListening(server).then(() => server);
     })
     .then((server) => {
-      const address = server.address();
-      const portaReal = address && typeof address === 'object' ? address.port : obterPortaServidor();
+      const portaReal = obterPortaEfetiva(server, obterPortaServidor());
       return createWindow(portaReal, tituloJanela);
     });
 }
@@ -614,8 +546,7 @@ function criarMainWindow(tituloJanela, opcoes = {}) {
 
 function montarUrlLogin(baseUrl) {
   const modulo = appModuloAtual === 'pdv' ? 'pdv' : 'erp';
-  const hostname = encodeURIComponent(os.hostname());
-  return `${baseUrl}/login?modulo=${modulo}&estacao_hostname=${hostname}`;
+  return montarUrlLoginServidor(baseUrl, modulo, os.hostname());
 }
 
 function abrirJanelaApp(url, tituloErro, mensagemErro, tituloJanela, opcoes = {}) {
@@ -796,8 +727,7 @@ function iniciarAplicacaoElectron(options = {}) {
           return aguardarListening(server).then(() => server);
         })
         .then((server) => {
-          const address = server.address();
-          const portaReal = address && typeof address === 'object' ? address.port : obterPortaServidor();
+          const portaReal = obterPortaEfetiva(server, obterPortaServidor());
           createWindow(portaReal, tituloJanela);
         })
         .catch((error) => {

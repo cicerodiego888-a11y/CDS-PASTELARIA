@@ -95,9 +95,21 @@ test('porta KDS serve somente recursos e métodos permitidos e preserva autentic
     assert.equal((await fetch(`${base}/api/cozinha/preparacao/painel`, {
       headers: { Authorization: 'Bearer teste' }
     })).status, 200);
-    for (const bloqueada of ['/erp', '/mobile', '/storage/teste', '/api/backup', '/api/cozinha/unidades', '/cozinha-tv/index.html']) {
+    const bloqueadas = [
+      '/login',
+      '/erp',
+      '/mobile',
+      '/storage/teste',
+      '/api/backup',
+      '/api/cozinha/unidades',
+      '/cozinha-tv/index.html'
+    ];
+    for (const bloqueada of bloqueadas) {
       assert.equal((await fetch(base + bloqueada)).status, 404, bloqueada);
     }
+    const loginKds = await fetch(`${base}/login`);
+    assert.equal(loginKds.status, 404);
+    assert.equal(await loginKds.text(), 'Não encontrado.');
     assert.equal((await fetch(`${base}/api/cozinha/preparacao/painel`, { method: 'POST' })).status, 404);
     assert.equal((await fetch(`${base}/cozinha`, { headers: { Origin: 'http://site-estranho' } })).status, 403);
   }

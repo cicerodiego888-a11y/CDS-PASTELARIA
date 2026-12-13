@@ -1,34 +1,9 @@
-const http = require('http');
 const { dialog } = require('electron');
 const { tratarFalhaConexaoRemota } = require('./electron-rede-recuperacao');
+const { testarServidorPrincipal } = require('./electron-servidor');
 
 function testarServidorRemoto(ip, porta, timeoutMs = 8000) {
-  return new Promise((resolve) => {
-    if (!ip || !porta) {
-      resolve(false);
-      return;
-    }
-
-    const req = http.get(
-      {
-        host: ip,
-        port: porta,
-        path: '/api/ping',
-        timeout: timeoutMs
-      },
-      (res) => {
-        res.resume();
-        resolve(res.statusCode >= 200 && res.statusCode < 500);
-      }
-    );
-
-    req.on('timeout', () => {
-      req.destroy();
-      resolve(false);
-    });
-
-    req.on('error', () => resolve(false));
-  });
+  return testarServidorPrincipal(ip, porta, timeoutMs);
 }
 
 async function confirmarModoLocalEmergencia(modulo) {
