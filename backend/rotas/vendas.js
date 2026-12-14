@@ -49,7 +49,9 @@ const {
   obterXmlVersionado
 } = require('../services/fiscal/nfeDevolucaoVenda');
 const { criarMiddlewareContextoEmpresa, resolverEmpresaId } = require('../services/fiscalNaoFiscal/empresaContexto');
-const { sqlFiltroEmpresaVenda } = require('../utils/vendasEmpresaHelpers');
+const { sqlFiltroEmpresasVenda } = require('../utils/vendasEmpresaHelpers');
+const { resolverEmpresasParaConsulta } = require('../services/empresas/UsuarioEmpresaService');
+const { exigirRecurso } = require('../middleware/validarRecursoImplantacao');
 const {
   middlewareResolverEmpresaVenda,
   exigirVendaDaEmpresa,
@@ -73,14 +75,26 @@ const aplicarPdvModeloEmpresa = middlewareAplicarPdvModeloEmpresa({ db, canalHtt
 
 router.use(criarMiddlewareContextoEmpresa(db));
 
-// Listar vendas com busca — apenas empresa do contexto (exclui legado NULL)
-router.get('/', anexarEmpresaVenda, (req, res) => {
+// Listar vendas com busca — empresa(s) autorizadas para consulta.
+// ?empresa_id=todas → todas as empresas da abrangência do usuário;
+// ?empresa_id=<id> → somente essa empresa (validada); ausente → contexto.
+router.get('/', exigirRecurso('historicoVendas'), anexarEmpresaVenda, async (req, res) => {
   const busca = String(req.query.busca || '').trim();
   const todas = req.query.todas === '1';
   const somenteFiscal = String(req.query.modo || '').toLowerCase() === 'fiscal';
-  const empresaId = Number(req.empresaId);
   const params = [];
-  let where = ' WHERE ' + sqlFiltroEmpresaVenda('v', empresaId, params);
+
+  let empresaIds;
+  try {
+    empresaIds = await resolverEmpresasParaConsulta(req, { db });
+  } catch (errConsulta) {
+    return res.status(errConsulta.status || errConsulta.statusCode || 403).json({
+      error: errConsulta.message || 'Empresa não autorizada para esta consulta.',
+      code: errConsulta.code || 'EMPRESA_NAO_AUTORIZADA'
+    });
+  }
+
+  let where = ' WHERE ' + sqlFiltroEmpresasVenda('v', empresaIds, params);
 
   if (busca) {
     where += `
@@ -162,6 +176,9 @@ router.get('/', anexarEmpresaVenda, (req, res) => {
       nfe.chave_acesso AS nfe_chave,
       nfe.protocolo AS nfe_protocolo,
       c.nome AS cliente_nome,
+      emp.nome_fantasia AS empresa_nome,
+      emp.razao_social AS empresa_razao_social,
+      emp.cnpj AS empresa_cnpj,
       (
         SELECT COUNT(*)
         FROM vendas_itens vi
@@ -169,6 +186,7 @@ router.get('/', anexarEmpresaVenda, (req, res) => {
       ) AS total_itens
     FROM vendas v
     LEFT JOIN clientes c ON c.id = v.cliente_id
+    LEFT JOIN empresas emp ON emp.id = v.empresa_id
     LEFT JOIN usuarios u ON u.id = v.operador_id
     LEFT JOIN nfce_notas n ON n.id = (
       SELECT n2.id
@@ -314,7 +332,7 @@ router.post('/selecao-empresa', async (req, res) => {
       usuario: req.user || null
     });
     if (out.bloqueio) {
-      return res.status(409).json({
+      return res.status(out.bloqueio.statusCode || 409).json({
         success: false,
         code: out.bloqueio.codigo,
         error: out.bloqueio.mensagem,
@@ -331,6 +349,7 @@ router.post('/selecao-empresa', async (req, res) => {
       hash_carrinho: out.hashCarrinho,
       tipo_saldo: out.tipoSaldo,
       matriz_id: out.capacidade && out.capacidade.matrizId,
+      modo_selecao: out.selecaoManual ? 'MANUAL' : 'AUTOMATICA',
       capacidade: out.capacidade
     });
   } catch (err) {
@@ -563,7 +582,7 @@ function criarVendaComIdempotenciaPdv(req, res) {
       validarLiberacaoPdv({ pedidoId, empresaId }, { db })
       .then(() => criarVendaComIdempotenciaAposValidacao(req, res))
       .catch((err) => {
-        if (err && err.codigo === 'COZINHA_RETIRADA_PENDENTE') {
+        if (err && err.codigo === 'PEDIDO_ITENS_INVALIDOS') {
           return res.status(err.statusCode || 409).json({
             error: err.message,
             mensagem: err.message,
@@ -582,7 +601,7 @@ function criarVendaComIdempotenciaPdv(req, res) {
         }
         console.error('[cozinha-liberacao-pdv]', err);
         return res.status(500).json({
-          error: 'Não foi possível validar a retirada dos itens da cozinha.',
+          error: 'Não foi possível validar os itens comerciais do pedido.',
           code: 'COZINHA_LIBERACAO_VALIDACAO_FALHOU'
         });
       });

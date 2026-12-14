@@ -17,7 +17,8 @@ const { CODIGO_LOJA } = require('./CozinhaCanaisService');
 
 /** Adaptador de entrada (EntradaPedido) → código do canal de cozinha (S07-3C). */
 const MAPA_ADAPTADOR_PARA_CANAL_COZINHA = Object.freeze({
-  EQUIPE: CODIGO_LOJA
+  EQUIPE: CODIGO_LOJA,
+  MOBILE: CODIGO_LOJA
 });
 
 const STATUS_RESOLUCAO = Object.freeze({

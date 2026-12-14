@@ -142,6 +142,7 @@ const CATALOGO_PESQUISA_PAGINAS = Object.freeze([
     { page: 'pedidos', titulo: 'Pedidos', keywords: 'pedido orçamento', recurso: 'pedidos' },
     { page: 'mesas', titulo: 'Controle de Mesas', keywords: 'mesas salão atendimento ocupação', recurso: 'pedidos' },
     { page: 'cozinha-kds', titulo: 'Cozinha (KDS)', keywords: 'cozinha kds preparacao painel pedidos', recurso: 'pedidos' },
+    { page: 'bar-kds', titulo: 'Bar (KDS)', keywords: 'bar kds bebidas painel preparacao pedidos', recurso: 'pedidos' },
     { page: 'cozinha-gerencial', titulo: 'Gestão da Cozinha', keywords: 'cozinha gerencial gestão turno desempenho pedidos', recurso: 'pedidos' },
     { page: 'faturamento', titulo: 'Expedição', keywords: 'expedição expedir pedido liberação entrega comercial', recurso: 'expedicao' },
     { page: 'central-faturamento', titulo: 'Central de Faturamento', keywords: 'faturamento fiscal nf-e emitir checklist', fiscal: true, recurso: 'nfe' },
@@ -297,7 +298,16 @@ function aplicarRecursosImplantacao() {
 
     const mapa = [
         'fiscal', 'multiCaixa', 'vendasEntrega', 'nfe', 'nfce',
-        'pdv', 'historicoVendas', 'pedidos', 'compraFacil', 'marketplace', 'crm'
+        'pdv', 'historicoVendas', 'pedidos', 'compraFacil', 'marketplace', 'crm',
+        'dashboard', 'mis', 'monitoring', 'produtos', 'insumos', 'categorias',
+        'compras', 'centralEntradas', 'contagemEstoque', 'financeiro',
+        'contasBancarias', 'mesas', 'cozinhaKds', 'centralFaturamento',
+        'caixa', 'clientes', 'fornecedores', 'centralContabil',
+        'usuarios', 'licenca', 'auditoria', 'observabilidade',
+        'centralEquipamentos', 'laboratorioEquipamentos', 'enviarProdutosBalanca',
+        'centralDiagnostico', 'dfeAuditoria', 'configuracoesAvancadas',
+        'mibAnalytics', 'enterpriseSearch', 'knowledgeCenter', 'cipInsights',
+        'cdsCopiloto'
     ];
     mapa.forEach((chave) => {
         aplicarVisibilidadeRecursoDom(chave, possuiRecurso(chave));
@@ -346,6 +356,27 @@ function aplicarRecursosImplantacao() {
 
 function paginaPermitidaPorImplantacao(page) {
     const p = String(page || '');
+    const mapaModulo = {
+        dashboard: 'dashboard', mis: 'mis', monitoring: 'monitoring',
+        produtos: 'produtos', insumos: 'insumos', categorias: 'categorias',
+        compras: 'compras', 'central-entradas': 'centralEntradas',
+        'contagem-estoque': 'contagemEstoque', financeiro: 'financeiro',
+        'contas-bancarias': 'contasBancarias', caixas: 'multiCaixa',
+        clientes: 'clientes', fornecedores: 'fornecedores',
+        mesas: 'mesas', 'cozinha-kds': 'cozinhaKds', 'bar-kds': 'cozinhaKds',
+        'central-faturamento': 'centralFaturamento', caixa: 'caixa',
+        'central-contabil': 'centralContabil', usuarios: 'usuarios',
+        licenca: 'licenca', auditoria: 'auditoria',
+        observabilidade: 'observabilidade', 'central-equipamentos': 'centralEquipamentos',
+        'laboratorio-equipamentos': 'laboratorioEquipamentos',
+        'enviar-produtos-balanca': 'enviarProdutosBalanca',
+        'central-diagnostico': 'centralDiagnostico', 'dfe-auditoria': 'dfeAuditoria',
+        'configuracoes-avancadas': 'configuracoesAvancadas',
+        'mib-analytics': 'mibAnalytics', 'enterprise-search': 'enterpriseSearch',
+        'knowledge-center': 'knowledgeCenter', 'cip-insights': 'cipInsights',
+        'cds-copiloto': 'cdsCopiloto'
+    };
+    if (mapaModulo[p] && !possuiRecurso(mapaModulo[p])) return false;
 
     if (p === 'fiscal') return possuiRecurso('nfce');
     if (p === 'nfe-central' || p === 'nfe-avulsa' || p === 'nfe-monitor' || p === 'nfe-fila' || p === 'nfe-diagnostico') {
@@ -357,7 +388,7 @@ function paginaPermitidaPorImplantacao(page) {
     if (p === 'caixas' && !implantacaoPermiteMultiCaixa()) return false;
     if (p === 'entregas') return possuiRecurso('vendasEntrega');
     if (p === 'faturamento') return expedicaoHabilitada();
-    if (p === 'pedidos' || p === 'mesas' || p === 'cozinha-kds' || p === 'cozinha-gerencial') return possuiRecurso('pedidos');
+    if (p === 'pedidos' || p === 'mesas' || p === 'cozinha-kds' || p === 'bar-kds' || p === 'cozinha-gerencial') return possuiRecurso('pedidos');
     return true;
 }
 
@@ -651,6 +682,9 @@ function alternarModoFiscalGlobal() {
 function handleUnauthorized() {
     localStorage.removeItem('token');
     localStorage.removeItem('user');
+    try {
+        document.cookie = 'cds_token=; Path=/; SameSite=Lax; Max-Age=0';
+    } catch (_cookieErr) { /* ignore */ }
     if (window.CdsEmpresaContexto && typeof CdsEmpresaContexto.limpar === 'function') {
         CdsEmpresaContexto.limpar();
     } else {
@@ -1137,6 +1171,9 @@ async function logout() {
 
     localStorage.removeItem('token');
     localStorage.removeItem('user');
+    try {
+        document.cookie = 'cds_token=; Path=/; SameSite=Lax; Max-Age=0';
+    } catch (_cookieErr) { /* ignore */ }
     if (window.CdsEmpresaContexto && typeof CdsEmpresaContexto.limpar === 'function') {
         CdsEmpresaContexto.limpar();
     } else {
@@ -1215,7 +1252,17 @@ function inicializarShellModulo(options = {}) {
         method: 'POST',
         success: function () {
             carregarConfiguracaoImplantacao().finally(async function () {
-                await carregarModoFiscalInicial();
+                async function inicializarContextoEmpresarialCds() {
+                    await CdsEmpresaContexto.inicializar();
+                }
+                await Promise.all([
+                    carregarModoFiscalInicial(),
+                    (window.CdsEmpresaContexto && typeof CdsEmpresaContexto.inicializar === 'function')
+                        ? inicializarContextoEmpresarialCds().catch(function (errEmpresaCtx) {
+                            console.warn('Contexto empresarial: falha ao inicializar seletor.', errEmpresaCtx);
+                        })
+                        : Promise.resolve()
+                ]);
                 iniciarSincronizacaoModoFiscalServidor();
 
                 if (implantacaoPermiteFiscal()) {
@@ -1235,14 +1282,6 @@ function inicializarShellModulo(options = {}) {
                 if (typeof inicializarSidebarToggle === 'function') {
                     inicializarSidebarToggle();
                 }
-                if (window.CdsEmpresaContexto && typeof CdsEmpresaContexto.inicializar === 'function') {
-                    try {
-                        await CdsEmpresaContexto.inicializar();
-                    } catch (_errEmpresaCtx) {
-                        console.warn('Contexto empresarial: falha ao inicializar seletor.', _errEmpresaCtx);
-                    }
-                }
-
                 currentPage = defaultPage;
                 $('.nav-link').removeClass('active');
                 $(`.nav-link[data-page="${defaultPage}"]`).addClass('active');

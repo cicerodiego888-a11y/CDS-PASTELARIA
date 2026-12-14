@@ -21,9 +21,10 @@ const PedidoPreparacaoService = require('../services/pedido/PedidoPreparacaoServ
 const MesaAtendimentoService = require('../services/pedido/MesaAtendimentoService');
 const VendaConsolidadaMesa = require('../services/vendas/VendaConsolidadaMesaService');
 const ComandaSnapshot = require('../services/cozinha/CozinhaComandaSnapshotService');
-const { htmlComanda } = require('../services/cozinha/CozinhaComandaRenderer');
+const { htmlComanda, htmlComandas } = require('../services/cozinha/CozinhaComandaRenderer');
 const { validarUnidadeCozinhaNoLogin } = require('../services/cozinha/cozinhaAuthUnidade');
 const { validarLiberacaoPdv } = require('../services/cozinha/CozinhaLiberacaoPdvService');
+const { verificarPermissaoEspecifica, verificarQualquerPermissaoEspecifica } = require('../middleware/auth');
 
 router.use(exigirRecurso('pedidos'));
 router.use(criarMiddlewareContextoEmpresa(db));
@@ -50,7 +51,7 @@ function responderErro(res, err) {
   return res.status(status).json(payload);
 }
 
-router.get('/', async (req, res) => {
+router.get('/', verificarPermissaoEspecifica('pedidos_visualizar'), async (req, res) => {
   try {
     const empresaId = empresaIdDoReqPedido(req);
     const mesaId = req.query.mesa_id == null || req.query.mesa_id === ''
@@ -92,7 +93,9 @@ router.get('/', async (req, res) => {
   }
 });
 
-router.get('/:id', async (req, res) => {
+router.get('/:id', verificarQualquerPermissaoEspecifica([
+  'pedidos_visualizar', 'pedidos_criar', 'pedidos_editar', 'pedidos_cancelar', 'pedidos_enviar_cozinha'
+]), async (req, res) => {
   try {
     const out = await PedidoOperacional.obter(req.params.id, {
       empresaId: empresaIdDoReqPedido(req)
@@ -103,7 +106,7 @@ router.get('/:id', async (req, res) => {
   }
 });
 
-router.get('/:id/liberacao-pdv', async (req, res) => {
+router.get('/:id/liberacao-pdv', verificarPermissaoEspecifica('pedidos_visualizar'), async (req, res) => {
   try {
     const pedidoId = Number(req.params.id);
     const empresaId = empresaIdDoReqPedido(req);
@@ -115,7 +118,7 @@ router.get('/:id/liberacao-pdv', async (req, res) => {
       pendencias: []
     });
   } catch (err) {
-    if (err && err.codigo === 'COZINHA_RETIRADA_PENDENTE') {
+    if (err && err.codigo === 'PEDIDO_ITENS_INVALIDOS') {
       return res.json({
         success: true,
         liberado: false,
@@ -128,10 +131,16 @@ router.get('/:id/liberacao-pdv', async (req, res) => {
   }
 });
 
-router.post('/', async (req, res) => {
+function canalOrigemDoCliente(req) {
+  const cliente = String(req.get('X-CDS-Cliente') || '').trim().toLowerCase();
+  if (cliente === 'mobile') return EntradaPedido.CanalOrigem.MOBILE;
+  return EntradaPedido.CanalOrigem.EQUIPE;
+}
+
+router.post('/', verificarPermissaoEspecifica('pedidos_criar'), async (req, res) => {
   try {
     const out = await EntradaPedido.receber({
-      canal: EntradaPedido.CanalOrigem.EQUIPE,
+      canal: canalOrigemDoCliente(req),
       body: req.body || {},
       operadorId: req.user?.id || null,
       empresaId: empresaIdDoReqPedido(req),
@@ -146,7 +155,7 @@ router.post('/', async (req, res) => {
   }
 });
 
-router.post('/venda-por-valor-pasteis', async (req, res) => {
+router.post('/venda-por-valor-pasteis', verificarPermissaoEspecifica('pedidos_criar'), async (req, res) => {
   try {
     const body = req.body || {};
     const out = await iniciarVendaPorValorPasteis({
@@ -161,7 +170,10 @@ router.post('/venda-por-valor-pasteis', async (req, res) => {
       produtoPastelId: body.produto_pastel_id != null
         ? body.produto_pastel_id
         : body.produtoPastelId,
-      clienteId: body.cliente_id != null ? body.cliente_id : body.clienteId
+      clienteId: body.cliente_id != null ? body.cliente_id : body.clienteId,
+      codigoOrigem: body.codigo_origem != null
+        ? body.codigo_origem
+        : (body.origem_venda_codigo != null ? body.origem_venda_codigo : body.codigoOrigem)
     });
     res.status(out.pedido_repetido || out.recuperacao ? 200 : 201).json(out);
   } catch (err) {
@@ -169,7 +181,7 @@ router.post('/venda-por-valor-pasteis', async (req, res) => {
   }
 });
 
-router.post('/venda-consolidada-mesa', async (req, res) => {
+router.post('/venda-consolidada-mesa', verificarPermissaoEspecifica('pedidos_criar'), async (req, res) => {
   try {
     const out = await VendaConsolidadaMesa.preparar({
       empresaId: empresaIdDoReqPedido(req),
@@ -184,7 +196,7 @@ router.post('/venda-consolidada-mesa', async (req, res) => {
   }
 });
 
-router.post('/venda-consolidada-mesa/:consolidacaoId/vincular', async (req, res) => {
+router.post('/venda-consolidada-mesa/:consolidacaoId/vincular', verificarPermissaoEspecifica('pedidos_editar'), async (req, res) => {
   try {
     const out = await VendaConsolidadaMesa.vincular({
       empresaId: empresaIdDoReqPedido(req),
@@ -203,7 +215,7 @@ router.post('/venda-consolidada-mesa/:consolidacaoId/vincular', async (req, res)
   }
 });
 
-router.post('/venda-consolidada-mesa/:consolidacaoId/liberar', async (req, res) => {
+router.post('/venda-consolidada-mesa/:consolidacaoId/liberar', verificarPermissaoEspecifica('pedidos_editar'), async (req, res) => {
   try {
     const out = await VendaConsolidadaMesa.liberarReserva({
       empresaId: empresaIdDoReqPedido(req),
@@ -219,7 +231,7 @@ router.post('/venda-consolidada-mesa/:consolidacaoId/liberar', async (req, res) 
   }
 });
 
-router.post('/:id/preparar-venda-pdv', async (req, res) => {
+router.post('/:id/preparar-venda-pdv', verificarPermissaoEspecifica('pedidos_editar'), async (req, res) => {
   try {
     const empresaId = empresaIdDoReqPedido(req);
     await validarLiberacaoPdv({ pedidoId: req.params.id, empresaId }, { db });
@@ -284,7 +296,7 @@ router.post('/:id/preparar-venda-pdv', async (req, res) => {
   }
 });
 
-router.post('/:id/finalizar-venda-pdv', async (req, res) => {
+router.post('/:id/finalizar-venda-pdv', verificarPermissaoEspecifica('pedidos_editar'), async (req, res) => {
   try {
     await validarLiberacaoPdv(
       { pedidoId: req.params.id, empresaId: empresaIdDoReqPedido(req) },
@@ -303,7 +315,7 @@ router.post('/:id/finalizar-venda-pdv', async (req, res) => {
   }
 });
 
-router.post('/:id/abandonar-venda-pdv', async (req, res) => {
+router.post('/:id/abandonar-venda-pdv', verificarPermissaoEspecifica('pedidos_editar'), async (req, res) => {
   try {
     const out = await PedidoFaturamentoOperacaoRepository.abandonarOperacaoPdv(
       Number(req.params.id),
@@ -321,7 +333,7 @@ router.post('/:id/abandonar-venda-pdv', async (req, res) => {
   }
 });
 
-router.put('/:id', async (req, res) => {
+router.put('/:id', verificarPermissaoEspecifica('pedidos_editar'), async (req, res) => {
   try {
     const out = await PedidoOperacional.atualizar(
       req.params.id,
@@ -334,7 +346,7 @@ router.put('/:id', async (req, res) => {
   }
 });
 
-router.post('/:id/cancelar', async (req, res) => {
+router.post('/:id/cancelar', verificarPermissaoEspecifica('pedidos_cancelar'), async (req, res) => {
   try {
     const out = await PedidoOperacional.cancelar(req.params.id, {
       empresaId: empresaIdDoReqPedido(req),
@@ -347,7 +359,7 @@ router.post('/:id/cancelar', async (req, res) => {
   }
 });
 
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', verificarPermissaoEspecifica('pedidos_cancelar'), async (req, res) => {
   try {
     const out = await PedidoOperacional.excluir(req.params.id, {
       empresaId: empresaIdDoReqPedido(req)
@@ -358,7 +370,7 @@ router.delete('/:id', async (req, res) => {
   }
 });
 
-router.post('/:id/duplicar', async (req, res) => {
+router.post('/:id/duplicar', verificarPermissaoEspecifica('pedidos_criar'), async (req, res) => {
   try {
     const out = await PedidoOperacional.duplicar(
       req.params.id,
@@ -375,7 +387,7 @@ router.post('/:id/duplicar', async (req, res) => {
   }
 });
 
-router.post('/:id/converter', async (req, res) => {
+router.post('/:id/converter', verificarPermissaoEspecifica('pedidos_editar'), async (req, res) => {
   try {
     const out = await PedidoOperacional.converterParaPedido(
       req.params.id,
@@ -430,7 +442,7 @@ async function comandaAutorizada(req, snapshotId) {
   return { empresaId, unidadeId, snapshot };
 }
 
-router.get('/:id/comanda-kds', async (req, res) => {
+router.get('/:id/comanda-kds', verificarPermissaoEspecifica('cozinha_visualizar'), async (req, res) => {
   try {
     operadorDaSessao(req);
     const empresaId = empresaIdDoReqPedido(req);
@@ -448,17 +460,20 @@ router.get('/:id/comanda-kds', async (req, res) => {
     `, [empresaId, pedidoId]);
     if (!ref) throw ComandaSnapshot.erro('Comanda não encontrada.', 404, 'SNAPSHOT_NAO_DISPONIVEL');
     const autorizado = await comandaAutorizada(req, ref.id);
+    const documentos = htmlComandas(autorizado.snapshot.conteudo);
     return res.json({
       success: true,
       snapshot_id: autorizado.snapshot.id,
-      html: htmlComanda(autorizado.snapshot.conteudo)
+      html: documentos[0] ? documentos[0].html : null,
+      setores: documentos,
+      html_setores: documentos
     });
   } catch (err) {
     return responderErro(res, err);
   }
 });
 
-router.post('/comanda-kds/:snapshotId/tentativas', async (req, res) => {
+router.post('/comanda-kds/:snapshotId/tentativas', verificarPermissaoEspecifica('cozinha_gerenciar_impressao'), async (req, res) => {
   try {
     const operadorId = operadorDaSessao(req);
     const { empresaId, unidadeId, snapshot } = await comandaAutorizada(req, req.params.snapshotId);
@@ -480,7 +495,7 @@ router.post('/comanda-kds/:snapshotId/tentativas', async (req, res) => {
   }
 });
 
-router.post('/comanda-kds/:snapshotId/tentativas/:tentativaId', async (req, res) => {
+router.post('/comanda-kds/:snapshotId/tentativas/:tentativaId', verificarPermissaoEspecifica('cozinha_gerenciar_impressao'), async (req, res) => {
   try {
     const operadorId = operadorDaSessao(req);
     const { empresaId, unidadeId, snapshot } = await comandaAutorizada(req, req.params.snapshotId);
@@ -506,7 +521,7 @@ router.post('/comanda-kds/:snapshotId/tentativas/:tentativaId', async (req, res)
   }
 });
 
-router.post('/:id/preparacao/enviar', async (req, res) => {
+router.post('/:id/preparacao/enviar', verificarPermissaoEspecifica('pedidos_enviar_cozinha'), async (req, res) => {
   try {
     res.json(await PedidoPreparacaoService.enviar(empresaIdDoReqPedido(req), req.params.id, {
       operadorId: operadorDaSessao(req),
@@ -517,7 +532,7 @@ router.post('/:id/preparacao/enviar', async (req, res) => {
   }
 });
 
-router.post('/:id/preparacao/concluir', async (req, res) => {
+router.post('/:id/preparacao/concluir', verificarPermissaoEspecifica('cozinha_concluir_preparacao'), async (req, res) => {
   try {
     res.json(await PedidoPreparacaoService.concluir(empresaIdDoReqPedido(req), req.params.id, {
       operadorId: operadorDaSessao(req),
@@ -528,7 +543,7 @@ router.post('/:id/preparacao/concluir', async (req, res) => {
   }
 });
 
-router.post('/:id/enviar-faturamento', async (req, res) => {
+router.post('/:id/enviar-faturamento', verificarPermissaoEspecifica('pedidos_editar'), async (req, res) => {
   try {
     const out = await PedidoOperacional.enviarParaFaturamento(
       req.params.id,

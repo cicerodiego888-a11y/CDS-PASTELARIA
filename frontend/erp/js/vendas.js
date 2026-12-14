@@ -1,10 +1,62 @@
 let vendasList = [];
 let termoBuscaVendas = '';
 let verTodasVendas = true;
+let empresaFiltroVendas = 'todas';
+let empresasFiltroVendas = null;
+let empresasFiltroVendasCarregando = false;
+
+function rotuloEmpresaFiltroVendas(emp) {
+    const nome = emp && (emp.nome_fantasia || emp.razao_social) ? String(emp.nome_fantasia || emp.razao_social).trim() : '';
+    const tipo = String((emp && emp.tipo_empresa) || '').toUpperCase();
+    const sufixo = tipo === 'MATRIZ' ? 'Matriz' : (tipo === 'FILIAL' ? 'Filial' : '');
+    const base = nome || ('Empresa #' + (emp && emp.id));
+    return sufixo ? `${base} (${sufixo})` : base;
+}
+
+function opcoesSeletorEmpresaFiltroVendas() {
+    const atual = String(empresaFiltroVendas);
+    const lista = Array.isArray(empresasFiltroVendas) ? empresasFiltroVendas : [];
+    const opts = [`<option value="todas"${atual === 'todas' ? ' selected' : ''}>TODAS AS EMPRESAS</option>`];
+    for (const emp of lista) {
+        const id = Number(emp && emp.id);
+        if (!Number.isInteger(id) || id <= 0) continue;
+        opts.push(`<option value="${id}"${atual === String(id) ? ' selected' : ''}>${escapeHtml(rotuloEmpresaFiltroVendas(emp))}</option>`);
+    }
+    return opts.join('');
+}
+
+function garantirEmpresasFiltroVendas() {
+    if (empresasFiltroVendas || empresasFiltroVendasCarregando) return;
+    empresasFiltroVendasCarregando = true;
+    $.ajax({ url: `${API_URL}/empresas/contexto/disponiveis`, method: 'GET' })
+        .done(function (lista) {
+            empresasFiltroVendas = Array.isArray(lista) ? lista : [];
+        })
+        .fail(function () {
+            empresasFiltroVendas = [];
+        })
+        .always(function () {
+            empresasFiltroVendasCarregando = false;
+            const sel = document.getElementById('filtroEmpresaHistoricoVendas');
+            if (sel) sel.innerHTML = opcoesSeletorEmpresaFiltroVendas();
+        });
+}
+
+function rotuloEmpresaSelecionadaFiltroVendas() {
+    const atual = String(empresaFiltroVendas);
+    const emp = (Array.isArray(empresasFiltroVendas) ? empresasFiltroVendas : [])
+        .find((e) => String(Number(e && e.id)) === atual);
+    return emp ? rotuloEmpresaFiltroVendas(emp) : ('#' + atual);
+}
+
+function aoTrocarEmpresaHistoricoVendas(valor) {
+    empresaFiltroVendas = String(valor || 'todas');
+    loadVendas();
+}
 
 function loadVendas() {
     let url = `${API_URL}/vendas`;
-    const params = [];
+    const params = [`empresa_id=${encodeURIComponent(empresaFiltroVendas)}`];
 
     if (termoBuscaVendas) {
         params.push(`busca=${encodeURIComponent(termoBuscaVendas)}`);
@@ -66,11 +118,11 @@ function renderVendas(vendas) {
             </div>
             <div class="card-body">
                 <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
-                    <small class="text-muted">${vendas.length} venda(s) encontrada(s) — totais comerciais</small>
+                    <small class="text-muted">${vendas.length} venda(s) encontrada(s) — totais comerciais${empresaFiltroVendas !== 'todas' ? ` · Empresa: ${escapeHtml(rotuloEmpresaSelecionadaFiltroVendas())}` : ''}</small>
                     ${!verTodasVendas ? '<small class="text-warning"><i class="fas fa-filter"></i> Exibindo apenas vendas de hoje</small>' : ''}
                 </div>
                 <div class="row mb-3">
-                    <div class="col-md-8">
+                    <div class="col-md-4">
                         <input
                             type="text"
                             id="buscaHistoricoVendas"
@@ -80,7 +132,17 @@ function renderVendas(vendas) {
                             onkeydown="if(event.key === 'Enter') buscarVendasHistorico()"
                         >
                     </div>
-                    <div class="col-md-4 d-flex gap-2">
+                    <div class="col-md-3">
+                        <select
+                            id="filtroEmpresaHistoricoVendas"
+                            class="form-select"
+                            title="Empresa do histórico"
+                            onchange="aoTrocarEmpresaHistoricoVendas(this.value)"
+                        >
+                            ${opcoesSeletorEmpresaFiltroVendas()}
+                        </select>
+                    </div>
+                    <div class="col-md-5 d-flex gap-2">
                         <button class="btn btn-success" onclick="buscarVendasHistorico()">
                             <i class="fas fa-search"></i> Buscar
                         </button>
@@ -98,6 +160,7 @@ function renderVendas(vendas) {
                                 <th>Código</th>
                                 <th>Data</th>
                                 <th>Origem</th>
+                                <th>Empresa</th>
                                 <th>Vendedor</th>
                                 <th>Cliente</th>
                                 <th>Total</th>
@@ -113,6 +176,7 @@ function renderVendas(vendas) {
                                     <td>${escapeHtml(v.codigo || '-')}${v.nfe_numero ? ` <span class="badge bg-info" title="NF-e vinculada">NF-e</span>` : ''}${v.nfce_numero ? ` <span class="badge bg-success" title="NFC-e">NFC-e</span>` : ''}</td>
                                     <td>${formatDate(v.data_venda || v.created_at)}</td>
                                     <td>${htmlOrigemOperacaoVenda(v)}</td>
+                                    <td>${escapeHtml(v.empresa_nome || v.empresa_razao_social || (v.empresa_id ? ('#' + v.empresa_id) : '-'))}</td>
                                     <td>${escapeHtml(rotuloVendedorHistoricoVenda(v))}</td>
                                     <td>${escapeHtml(v.cliente_nome || 'Não informado')}</td>
                                     <td>${formatCurrency(v.total)}</td>
@@ -120,7 +184,7 @@ function renderVendas(vendas) {
                                     <td>${rotuloStatusVenda(statusExibidoHistoricoVenda(v))}</td>
                                     <td class="historico-venda-acoes-col">${montarHtmlAcoesHistoricoVenda(v)}</td>
                                 </tr>
-                            `).join('') || '<tr><td colspan="10" class="text-center">Nenhuma venda encontrada.</td></tr>'}
+                            `).join('') || '<tr><td colspan="11" class="text-center">Nenhuma venda encontrada.</td></tr>'}
                         </tbody>
                     </table>
                 </div>
@@ -129,6 +193,7 @@ function renderVendas(vendas) {
     `;
 
     $('#page-content').html(html);
+    garantirEmpresasFiltroVendas();
 }
 
 function viewVenda(id) {

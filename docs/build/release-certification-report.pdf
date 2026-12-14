@@ -12,7 +12,7 @@ endobj
 endobj
 
 4 0 obj
-<< /Length 1885 >>
+<< /Length 1932 >>
 stream
 BT
 /F1 10 Tf
@@ -27,15 +27,15 @@ BT
 0 -14 Td
 (- Vers?o: 1.0.3) Tj
 0 -14 Td
-(- Commit: 488c804) Tj
+(- Commit: f15380d) Tj
 0 -14 Td
-(- Build: 2026-11-23T11:28:39.008Z) Tj
+(- Build: 2026-12-12T23:20:50.384Z) Tj
 0 -14 Td
-(- Hash app.asar: `9d12276c84a7883990f4e466a72ce8445efe6e082fdc96bf6b161bad0d93310c`) Tj
+(- Hash app.asar: `dc13cd0a0fc8a261d0a8212ef25eb19eda3b5018cd2bfd19f7d03e6f10ab9241`) Tj
 0 -14 Td
-(- Origem: fonte) Tj
+(- Origem: instalador-desatualizado) Tj
 0 -14 Td
-(- Data: 2026-12-08T11:51:43.006Z) Tj
+(- Data: 2026-12-14T03:20:26.242Z) Tj
 0 -14 Td
 () Tj
 0 -14 Td
@@ -45,15 +45,15 @@ BT
 0 -14 Td
 (? Inicializa??o do ERP) Tj
 0 -14 Td
-(  - DB ok | pacote: fonte | asar: N/A?) Tj
+(  - DB ok | pacote: instalador-desatualizado | asar: dc13cd0a0fc8?) Tj
 0 -14 Td
 (? Login) Tj
 0 -14 Td
-(  - user=rc4320_1796730701656 perfil=SUPER_ADMIN) Tj
+(  - user=rc4320_1797218425081 perfil=SUPER_ADMIN) Tj
 0 -14 Td
 (? Cadastro de Produtos) Tj
 0 -14 Td
-(  - CRUD ok | embalagem CX?12 | codigo=RC4320-1796730697334-P) Tj
+(  - CRUD ok | embalagem CX?12 | codigo=RC4320-1797218418799-P) Tj
 0 -14 Td
 (? Compras) Tj
 0 -14 Td
@@ -89,7 +89,7 @@ BT
 0 -14 Td
 (? Performance) Tj
 0 -14 Td
-(  - 5.7s | mem 29.1MB | sql=16) Tj
+(  - 7.4s | mem 31.5MB | sql=16) Tj
 0 -14 Td
 () Tj
 0 -14 Td
@@ -97,11 +97,11 @@ BT
 0 -14 Td
 () Tj
 0 -14 Td
-(- Tempo total: 5.7s) Tj
+(- Tempo total: 7.4s) Tj
 0 -14 Td
-(- Mem?ria m?xima: 29.1 MB) Tj
+(- Mem?ria m?xima: 31.5 MB) Tj
 0 -14 Td
-(- CPU user: 2797 ms) Tj
+(- CPU user: 5375 ms) Tj
 0 -14 Td
 (- Testes/etapas: 12) Tj
 0 -14 Td
@@ -133,9 +133,9 @@ xref
 0000000058 00000 n 
 0000000115 00000 n 
 0000000241 00000 n 
-0000002178 00000 n 
+0000002225 00000 n 
 trailer
 << /Size 6 /Root 1 0 R >>
 startxref
-2248
+2295
 %%EOF

@@ -11,8 +11,8 @@
 <body>
     <div id="mi-app" class="mp">
         <header class="mp-topo">
-            <img src="/branding/logo-oficial.png" alt="CDS Sistemas" class="mp-logo" width="40" height="40">
-            <div class="mp-topo-texto">
+            <img src="/branding/logo-oficial.png" alt="CDS Sistemas" class="mp-logo" width="36" height="36">
+            <div class="mp-topo-texto" aria-hidden="true" hidden>
                 <strong>CDS Sistemas</strong>
                 <span id="mi-empresa">Empresa não selecionada</span>
                 <span id="mi-operador"></span>
@@ -21,22 +21,24 @@
         <p id="cds-rede-status" class="cds-rede-status" data-tipo="mobile" role="status" aria-live="polite">Procurando servidor…</p>
         <div id="mi-alerta" class="mp-alerta" hidden></div>
         <main>
-            <h1>Operação</h1>
-            <p id="mi-sessao" class="mp-ajuda">Sessão</p>
-            <p id="mi-licenca" class="mp-ajuda"></p>
-            <p id="mi-pedido-estado" class="mp-ajuda mi-estado"></p>
-            <p id="mi-pdv-estado" class="mp-ajuda mi-estado"></p>
+            <p id="mi-sessao" class="mp-ajuda mi-info-interna" hidden></p>
+            <p id="mi-licenca" class="mp-ajuda mi-info-interna" hidden></p>
+            <p id="mi-pedido-estado" class="mp-ajuda mi-estado mi-info-interna" hidden></p>
+            <p id="mi-pdv-estado" class="mp-ajuda mi-estado mi-info-interna" hidden></p>
             <button type="button" class="mp-btn" id="mi-sair">Sair</button>
             <nav class="mi-entrada" id="mi-modulos" hidden aria-label="Módulos do CDS">
-                <a class="mp-btn mp-btn-primario mi-modulo" href="/mobile-pedido/">PEDIDO</a>
-                <a class="mp-btn mp-btn-primario mi-modulo" href="/mobile-mesas/">MESAS</a>
-                <a class="mp-btn mp-btn-primario mi-modulo" href="/mobile-pdv/">PDV</a>
+                <a class="mp-btn mp-btn-primario mi-modulo" href="/mobile-pedido/" hidden>PEDIDO</a>
+                <a class="mp-btn mp-btn-primario mi-modulo" href="/mobile-mesas/" hidden>MESAS</a>
+                <a class="mp-btn mp-btn-primario mi-modulo" href="/mobile-pdv/" hidden>PDV</a>
                 <a class="mp-btn mp-btn-primario mi-modulo" id="mi-contagem" href="/mobile-contagem/" hidden>▣ Contagem Física</a>
             </nav>
+            <div id="mg-prontos" class="mg-prontos" hidden></div>
         </main>
     </div>
     <script src="/shared/js/cds-empresa-contexto.js"></script>
+    <script src="/shared/js/access-control.js"></script>
     <script src="/shared/js/cds-mobile-operacao.js"></script>
+    <script src="/mobile/mobile-garcom-prontos.js"></script>
     <script src="/mobile/mobile-inicio.js"></script>
 </body>
 </html>

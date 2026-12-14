@@ -120,7 +120,7 @@ describe('navegação para Pedidos', () => {
     const posts = [];
     let situacao = itensEmpresa();
     const { control, idas } = montar(async (method, path, corpo) => {
-      if (path === '/mesas/situacao') return { itens: situacao };
+      if (path === '/mesas/situacao?escopo=estabelecimento') return { itens: situacao };
       if (path === '/mesas/1/atendimento' && method === 'GET') {
         const mesa = situacao.find((item) => item.id === 1);
         return { mesa_id: 1, numero: 5, situacao: mesa.situacao, atendimento: mesa.atendimento };
@@ -171,7 +171,7 @@ describe('navegação para Pedidos', () => {
     const posts = [];
     const { control, idas } = montar(async (method, path) => {
       posts.push({ method, path });
-      if (path === '/mesas/situacao') return { itens: itensEmpresa() };
+      if (path === '/mesas/situacao?escopo=estabelecimento') return { itens: itensEmpresa() };
       if (path === '/mesas/2/atendimento' && method === 'GET') {
         return { mesa_id: 2, numero: 2, situacao: 'OCUPADA', atendimento: itensEmpresa()[1].atendimento };
       }
@@ -269,7 +269,7 @@ describe('navegação para Pedidos', () => {
 
   it('informa conflito de abertura e não redireciona como sucesso', async () => {
     const { control, idas } = montar(async (method, path) => {
-      if (path === '/mesas/situacao') return { itens: itensEmpresa() };
+      if (path === '/mesas/situacao?escopo=estabelecimento') return { itens: itensEmpresa() };
       if (path === '/mesas/1/atendimento' && method === 'GET') {
         return { mesa_id: 1, numero: 5, situacao: 'LIVRE', atendimento: null };
       }

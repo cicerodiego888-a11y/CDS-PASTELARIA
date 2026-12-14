@@ -197,6 +197,11 @@ function montarHtmlImpressaoPedido(p) {
     <div class="meta">
       <div><strong>Número:</strong> ${titulo}</div>
       <div><strong>Status:</strong> ${escapeHtml(p.status || '—')}</div>
+      <div><strong>Origem:</strong> ${
+        String(p.origem_canal || '').toUpperCase() === 'MOBILE'
+          ? '<span class="badge bg-info text-dark">Mobile</span>'
+          : escapeHtml(p.origem_canal || 'EQUIPE')
+      }</div>
       <div><strong>Data:</strong> ${fmtData(p.data_pedido)}</div>
       <div><strong>Cliente:</strong> ${escapeHtml(p.cliente_nome || 'Consumidor')}</div>
       <div><strong>Representante:</strong> ${escapeHtml(p.representante_nome || '—')}</div>
@@ -513,12 +518,16 @@ function loadPedidos() {
           </div>
         </div>
         <div class="d-flex gap-2">
-          <button type="button" class="btn btn-outline-secondary" id="btnPedMesas" title="Cadastrar e ativar/desativar mesas">
+          ${(typeof window.temPermissaoIndividual === 'function'
+            && window.temPermissaoIndividual('mesas_acessar'))
+            ? `<button type="button" class="btn btn-outline-secondary" id="btnPedMesas" title="Cadastrar e ativar/desativar mesas">
             <i class="fas fa-chair"></i> Mesas
-          </button>
-          <button type="button" class="btn btn-primary" id="btnPedNovo" title="F2">
+          </button>` : ''}
+          ${(typeof window.temPermissaoIndividual === 'function'
+            && window.temPermissaoIndividual('pedidos_criar'))
+            ? `<button type="button" class="btn btn-primary" id="btnPedNovo" title="F2">
             <i class="fas fa-plus"></i> Novo
-          </button>
+          </button>` : ''}
         </div>
       </div>
       <div id="pedAlert"></div>
@@ -570,7 +579,8 @@ function loadPedidos() {
             <div class="modal-body" id="pedConsolidadaCorpo"></div>
             <div class="modal-footer">
               <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
-              <button type="button" class="btn btn-success" id="pedConsolidadaConfirmar">Confirmar e abrir no PDV</button>
+              <button type="button" class="btn btn-success" id="pedConsolidadaConfirmar"
+                ${typeof window.temPermissaoIndividual === 'function' && !window.temPermissaoIndividual('pedidos_criar') ? 'disabled' : ''}>Confirmar e abrir no PDV</button>
             </div>
           </div>
         </div>
@@ -610,7 +620,10 @@ function loadPedidos() {
             <div class="input-group mb-3">
               <span class="input-group-text">Mesa</span>
               <input type="number" min="1" step="1" class="form-control" id="pedMesaNovoNumero" placeholder="Número (ex.: 1)">
-              <button type="button" class="btn btn-primary" id="btnPedMesaAdd"><i class="fas fa-plus"></i> Cadastrar</button>
+              ${(typeof window.temPermissaoIndividual === 'function'
+                && window.temPermissaoIndividual('mesas_administrar'))
+                ? '<button type="button" class="btn btn-primary" id="btnPedMesaAdd"><i class="fas fa-plus"></i> Cadastrar</button>'
+                : ''}
             </div>
             <table class="table table-sm align-middle mb-0">
               <thead class="table-light">
@@ -726,7 +739,12 @@ function loadPedidos() {
             <button type="button" class="btn btn-outline-primary" id="btnPedFinalizar" hidden>
               Finalizar lançamento
             </button>
-            <button type="button" class="btn btn-primary" id="btnPedSalvar" title="Ctrl+S">
+            <button type="button" class="btn btn-primary" id="btnPedSalvar" title="Ctrl+S"
+              ${typeof window.temPermissaoIndividual === 'function'
+                ?                 (pedidoEditandoId
+                  ? (window.temPermissaoIndividual('pedidos_editar') ? '' : 'disabled')
+                  : (window.temPermissaoIndividual('pedidos_criar') ? '' : 'disabled'))
+                : ''}>
               <i class="fas fa-save"></i> Salvar
             </button>
           </div>
@@ -969,9 +987,9 @@ function loadPedidos() {
         <tr class="ped-item-row ${linhaGradeFoco === idx ? 'table-active' : ''}" data-idx="${idx}" tabindex="0">
           <td>${escapeHtml(it.produto_codigo || it.produto_id)}</td>
           <td>${escapeHtml(it.produto_nome || ('#' + it.produto_id))}${resumo}</td>
-          <td style="width:90px"><input type="number" class="form-control form-control-sm ped-edit-qtd" data-idx="${idx}" value="${it.quantidade}" min="0.001" step="0.001" ${pedidoEdicaoBloqueada ? 'disabled aria-disabled="true"' : ''}></td>
-          <td style="width:100px"><input type="${Number(it.personalizacao_ingredientes_snapshot) === 1 ? 'text' : 'number'}" class="form-control form-control-sm ped-edit-preco" data-idx="${idx}" value="${it.preco_unitario}" min="0" step="0.01" ${Number(it.personalizacao_ingredientes_snapshot) === 1 ? 'readonly aria-readonly="true"' : ''} ${pedidoEdicaoBloqueada ? 'disabled aria-disabled="true"' : ''} title="${Number(it.personalizacao_ingredientes_snapshot) === 1 ? 'Preço oficial + adicionais (somente leitura)' : 'Preço unitário'}"></td>
-          <td style="width:80px"><input type="number" class="form-control form-control-sm ped-edit-desc" data-idx="${idx}" value="${it.desconto_percentual || 0}" min="0" max="100" step="0.01" ${pedidoEdicaoBloqueada ? 'disabled aria-disabled="true"' : ''}></td>
+          <td style="width:90px"><input type="number" class="form-control form-control-sm ped-edit-qtd" data-idx="${idx}" value="${it.quantidade}" min="0.001" step="0.001" ${pedidoEdicaoBloqueada || (typeof window.temPermissaoIndividual === 'function' && !window.temPermissaoIndividual(pedidoEditandoId ? 'pedidos_editar' : 'pedidos_criar')) ? 'disabled aria-disabled="true"' : ''}></td>
+          <td style="width:100px"><input type="${Number(it.personalizacao_ingredientes_snapshot) === 1 ? 'text' : 'number'}" class="form-control form-control-sm ped-edit-preco" data-idx="${idx}" value="${it.preco_unitario}" min="0" step="0.01" ${Number(it.personalizacao_ingredientes_snapshot) === 1 ? 'readonly aria-readonly="true"' : ''} ${pedidoEdicaoBloqueada || (typeof window.temPermissaoIndividual === 'function' && !window.temPermissaoIndividual(pedidoEditandoId ? 'pedidos_editar' : 'pedidos_criar')) ? 'disabled aria-disabled="true"' : ''} title="${Number(it.personalizacao_ingredientes_snapshot) === 1 ? 'Preço oficial + adicionais (somente leitura)' : 'Preço unitário'}"></td>
+          <td style="width:80px"><input type="number" class="form-control form-control-sm ped-edit-desc" data-idx="${idx}" value="${it.desconto_percentual || 0}" min="0" max="100" step="0.01" ${pedidoEdicaoBloqueada || (typeof window.temPermissaoIndividual === 'function' && !window.temPermissaoIndividual(pedidoEditandoId ? 'pedidos_editar' : 'pedidos_criar')) ? 'disabled aria-disabled="true"' : ''}></td>
           <td class="text-end">${fmtMoney(it.subtotal)}</td>
           <td class="text-end">
             ${!pedidoEdicaoBloqueada && Number(it.personalizacao_ingredientes_snapshot) === 1
@@ -979,7 +997,7 @@ function loadPedidos() {
                    <i class="fas fa-edit"></i>
                  </button>`
               : ''}
-            ${!pedidoEdicaoBloqueada ? `<button type="button" class="btn btn-sm btn-outline-danger ped-del-item" data-idx="${idx}" title="Excluir (Del)">
+            ${!pedidoEdicaoBloqueada && (typeof window.temPermissaoIndividual !== 'function' || window.temPermissaoIndividual(pedidoEditandoId ? 'pedidos_editar' : 'pedidos_criar')) ? `<button type="button" class="btn btn-sm btn-outline-danger ped-del-item" data-idx="${idx}" title="Excluir (Del)">
               <i class="fas fa-trash"></i>
             </button>` : ''}
           </td>
@@ -1363,6 +1381,12 @@ function loadPedidos() {
         return;
       }
       $('#pedListaBody').html(itens.map((p) => {
+        const podeEditarPedido = typeof window.temPermissaoIndividual !== 'function'
+          || window.temPermissaoIndividual('pedidos_editar');
+        const podeCancelarPedido = typeof window.temPermissaoIndividual !== 'function'
+          || window.temPermissaoIndividual('pedidos_cancelar');
+        const podeDuplicarPedido = typeof window.temPermissaoIndividual !== 'function'
+          || window.temPermissaoIndividual('pedidos_criar');
         const status = String(p.status || '').toUpperCase();
         const editavel = !(p.edicao_bloqueada === true || Number(p.edicao_bloqueada) === 1
           || ['FATURADO', 'CANCELADO'].includes(status)
@@ -1387,9 +1411,15 @@ function loadPedidos() {
             : vendaPdvIniciada
               ? '<span class="badge bg-info text-dark me-1">Preparação da venda pendente</span>'
               : (vendaPdvId ? `<span class="badge bg-secondary me-1">Venda #${vendaPdvId} vinculada</span>` : '');
+        const origemCanal = String(p.origem_canal || '').toUpperCase();
+        const badgeOrigem = origemCanal === 'MOBILE'
+          ? '<span class="badge bg-info text-dark me-1" title="Criado no CDS Mobile">Mobile</span>'
+          : (origemCanal && origemCanal !== 'EQUIPE'
+            ? `<span class="badge bg-secondary me-1">${escapeHtml(origemCanal)}</span>`
+            : '');
         return `
         <tr class="ped-linha" data-id="${p.id}" style="cursor:pointer;" title="Clique para visualizar">
-          <td><strong>${escapeHtml(p.codigo || ('#' + p.id))}</strong></td>
+          <td><strong>${escapeHtml(p.codigo || ('#' + p.id))}</strong> ${badgeOrigem}</td>
           <td>${p.mesa_numero != null ? 'Mesa ' + escapeHtml(p.mesa_numero) : '—'}</td>
           <td>${escapeHtml(p.cliente_nome || '—')}</td>
           <td class="text-end">${fmtMoney(p.total)}</td>
@@ -1398,12 +1428,12 @@ function loadPedidos() {
           <td>${escapeHtml(p.usuario_nome || '—')}</td>
           <td class="text-end text-nowrap ped-acoes">
             ${estadoVendaPdv}
-            ${vendaPdvGerada && !somenteConsulta ? `<button class="btn btn-sm btn-outline-success ped-recuperar-venda-pdv" data-id="${p.id}" data-venda-id="${vendaPdvId}" title="Concluir o vínculo da venda existente">Concluir vínculo</button>` : ''}
-            ${podeGerarVendaPdv ? `<button class="btn btn-sm btn-outline-danger ped-gerar-venda-pdv" data-id="${p.id}" disabled title="Retirada integral ainda não confirmada">${vendaPdvIniciada ? 'Retomar no PDV' : 'Gerar venda no PDV'}</button>` : ''}
-            ${editavel ? `<button class="btn btn-sm btn-outline-primary ped-editar" data-id="${p.id}" title="Editar"><i class="fas fa-edit"></i></button>` : ''}
+            ${vendaPdvGerada && !somenteConsulta && podeEditarPedido ? `<button class="btn btn-sm btn-outline-success ped-recuperar-venda-pdv" data-id="${p.id}" data-venda-id="${vendaPdvId}" title="Concluir o vínculo da venda existente">Concluir vínculo</button>` : ''}
+            ${podeGerarVendaPdv && podeEditarPedido ? `<button class="btn btn-sm btn-outline-danger ped-gerar-venda-pdv" data-id="${p.id}" disabled title="Verificando liberação para geração da venda">${vendaPdvIniciada ? 'Retomar no PDV' : 'Gerar venda no PDV'}</button>` : ''}
+            ${editavel && podeEditarPedido ? `<button class="btn btn-sm btn-outline-primary ped-editar" data-id="${p.id}" title="Editar"><i class="fas fa-edit"></i></button>` : ''}
             <button class="btn btn-sm btn-outline-dark ped-imprimir" data-id="${p.id}" title="Imprimir"><i class="fas fa-print"></i></button>
-            ${!somenteConsulta ? `<button class="btn btn-sm btn-outline-secondary ped-duplicar" data-id="${p.id}" title="Duplicar"><i class="fas fa-copy"></i></button>` : ''}
-            ${editavel ? `<button class="btn btn-sm btn-outline-danger ped-cancelar" data-id="${p.id}" title="Cancelar"><i class="fas fa-ban"></i></button>` : ''}
+            ${!somenteConsulta && podeDuplicarPedido ? `<button class="btn btn-sm btn-outline-secondary ped-duplicar" data-id="${p.id}" title="Duplicar"><i class="fas fa-copy"></i></button>` : ''}
+            ${editavel && podeCancelarPedido ? `<button class="btn btn-sm btn-outline-danger ped-cancelar" data-id="${p.id}" title="Cancelar"><i class="fas fa-ban"></i></button>` : ''}
           </td>
         </tr>`;
       }).join(''));
@@ -1467,27 +1497,16 @@ function loadPedidos() {
               .prop('disabled', false)
               .removeClass('btn-outline-danger')
               .addClass('btn-outline-success')
-              .attr('title', 'Retirada integral confirmada; geração liberada');
+              .attr('title', 'Liberação comercial confirmada; geração liberada');
           } else {
             const detalhe = Array.isArray(status.pendencias)
               ? status.pendencias.map((item) => {
-                const quantidades = [
-                  item.qty_retirada_liquida == null
-                    ? null
-                    : `retirada ${item.qty_retirada_liquida}`,
-                  item.qty_exigivel == null
-                    ? null
-                    : `exigível ${item.qty_exigivel}`,
-                  item.qty_pendente == null
-                    ? null
-                    : `pendente ${item.qty_pendente}`
-                ].filter(Boolean).join(', ');
-                const resumo = quantidades ? ` (${quantidades} milésimos)` : '';
-                return `Item ${item.pedido_item_id || 'indefinido'}${resumo}: ${item.descricao || item.motivo || 'bloqueio sem detalhe'}`;
+                const resumo = item.descricao || item.motivo || 'bloqueio sem detalhe';
+                return `Item ${item.pedido_item_id || 'indefinido'}: ${resumo}`;
               }).join(' | ')
               : '';
             const motivo = status.mensagem || status.error
-              || 'Retirada integral ainda não confirmada';
+              || 'Pedido ainda não elegível para venda';
             $botao
               .prop('disabled', true)
               .removeClass('btn-outline-success')
@@ -1499,7 +1518,7 @@ function loadPedidos() {
             .prop('disabled', true)
             .removeClass('btn-outline-success')
             .addClass('btn-outline-danger')
-            .attr('title', 'Não foi possível consultar a retirada no servidor');
+            .attr('title', 'Não foi possível consultar a liberação no servidor');
         }
       }
     } finally {
@@ -1733,15 +1752,34 @@ function loadPedidos() {
   async function preencherSelectMesa(mesaIdPedido, mesaNumeroPedido) {
     const $sel = $('#pedMesaId');
     $sel.html('<option value="">— Sem mesa —</option>');
-    $('#pedMesaAviso').removeClass('text-danger').text('Carregando mesas…');
+    $('#pedMesaAviso').removeClass('text-danger text-warning').text('Carregando mesas…');
     try {
-      const data = await requisitarMesas('?ativas=1');
-      const mesas = data.itens || [];
+      const [data, situacao] = await Promise.all([
+        requisitarMesas('?ativas=1'),
+        requisitarMesas('/situacao?escopo=estabelecimento').catch(() => ({ itens: [] }))
+      ]);
+      const situacaoPorId = new Map(
+        (situacao.itens || []).map((item) => [Number(item.id), String(item.situacao || 'LIVRE').toUpperCase()])
+      );
+      const mesas = (data.itens || []).slice().sort((a, b) => {
+        const sa = situacaoPorId.get(Number(a.id)) || 'LIVRE';
+        const sb = situacaoPorId.get(Number(b.id)) || 'LIVRE';
+        const peso = (s) => (s === 'LIVRE' ? 0 : (s === 'OCUPADA' ? 1 : 2));
+        const diff = peso(sa) - peso(sb);
+        if (diff !== 0) return diff;
+        return Number(a.numero) - Number(b.numero);
+      });
       mesas.forEach((m) => {
-        $sel.append(`<option value="${m.id}">Mesa ${escapeHtml(m.numero)}</option>`);
+        const st = situacaoPorId.get(Number(m.id)) || 'LIVRE';
+        const rotulo = st === 'LIVRE'
+          ? `Mesa ${escapeHtml(m.numero)}`
+          : `Mesa ${escapeHtml(m.numero)} — ${st}`;
+        $sel.append(
+          `<option value="${m.id}" data-situacao="${escapeHtml(st)}">${rotulo}</option>`
+        );
       });
       if (mesaIdPedido && !mesas.some((m) => Number(m.id) === Number(mesaIdPedido))) {
-        $sel.append(`<option value="${mesaIdPedido}">Mesa ${escapeHtml(mesaNumeroPedido != null ? mesaNumeroPedido : mesaIdPedido)} (desativada)</option>`);
+        $sel.append(`<option value="${mesaIdPedido}" data-situacao="DESATIVADA">Mesa ${escapeHtml(mesaNumeroPedido != null ? mesaNumeroPedido : mesaIdPedido)} (desativada)</option>`);
       }
       $sel.val(mesaIdPedido ? String(mesaIdPedido) : '');
       $('#pedMesaAviso').text(mesas.length ? '' : 'Nenhuma mesa ativa. Cadastre em "Mesas".');
@@ -1756,6 +1794,8 @@ function loadPedidos() {
   }
 
   async function renderMesas() {
+    const podeAdministrarMesas = typeof window.temPermissaoIndividual !== 'function'
+      || window.temPermissaoIndividual('mesas_administrar');
     $('#pedMesasBody').html('<tr><td colspan="3" class="text-center text-muted py-3">Carregando…</td></tr>');
     try {
       const data = await requisitarMesas();
@@ -1769,10 +1809,10 @@ function loadPedidos() {
           <td class="ped-mesa-nome">Mesa ${escapeHtml(m.numero)}</td>
           <td>${m.ativo ? '<span class="badge bg-success">Ativa</span>' : '<span class="badge bg-secondary">Desativada</span>'}</td>
           <td class="text-end text-nowrap">
-            <button type="button" class="btn btn-sm btn-outline-primary ped-mesa-editar" title="Editar número"><i class="fas fa-edit"></i></button>
+            ${podeAdministrarMesas ? `<button type="button" class="btn btn-sm btn-outline-primary ped-mesa-editar" title="Editar número"><i class="fas fa-edit"></i></button>
             <button type="button" class="btn btn-sm ${m.ativo ? 'btn-outline-danger' : 'btn-outline-success'} ped-mesa-toggle" data-ativo="${m.ativo ? 1 : 0}" title="${m.ativo ? 'Desativar' : 'Ativar'}">
               <i class="fas ${m.ativo ? 'fa-ban' : 'fa-check'}"></i>
-            </button>
+            </button>` : ''}
           </td>
         </tr>`).join(''));
     } catch (err) {
@@ -1899,6 +1939,23 @@ function loadPedidos() {
   function atualizarAcaoMesa() {
     const temMesa = !!$('#pedMesaId').val();
     $('#btnPedFinalizar').prop('hidden', pedidoEdicaoBloqueada || !temMesa);
+    const $aviso = $('#pedMesaAviso');
+    if (!temMesa) {
+      if (!$aviso.hasClass('text-danger')) {
+        $aviso.removeClass('text-warning').text($aviso.text().includes('Nenhuma mesa') ? $aviso.text() : '');
+      }
+      return;
+    }
+    const situacao = String($('#pedMesaId option:selected').attr('data-situacao') || 'LIVRE').toUpperCase();
+    if (situacao === 'OCUPADA' || situacao === 'FECHAMENTO') {
+      $aviso.removeClass('text-danger').addClass('text-warning').text(
+        situacao === 'FECHAMENTO'
+          ? 'Mesa em fechamento: não recebe pedido novo até liberar no PDV.'
+          : 'Mesa OCUPADA: o item entra no atendimento atual. A mesa só libera após pagamento no PDV (caixa).'
+      );
+    } else if (!$aviso.hasClass('text-danger')) {
+      $aviso.removeClass('text-warning').text('');
+    }
   }
 
   function focarAoAbrirModal() {
@@ -2251,10 +2308,10 @@ function loadPedidos() {
       popup.document.title = 'Prévia da comanda';
       popup.document.body.innerHTML = `
         <style>
-          body{margin:0;background:#20242a;color:#fff;font:14px Arial,sans-serif}
-          header{padding:14px;text-align:center;font-weight:bold}
+          body{margin:0;background:#fff;color:#111;font:14px Arial,sans-serif}
+          header{padding:14px;text-align:center;font-weight:bold;border-bottom:1px solid #ddd}
           iframe{display:block;width:80mm;height:calc(100vh - 180px);min-height:180px;margin:auto;border:0;background:#fff}
-          .acoes{padding:14px;text-align:center}
+          .acoes{padding:14px;text-align:center;border-top:1px solid #ddd}
           button{padding:9px 14px;margin:4px;cursor:pointer}
         </style>
         <header>Prévia da comanda de cozinha</header>
@@ -2263,9 +2320,21 @@ function loadPedidos() {
         <button id="sim" type="button" disabled>Sim, imprimir</button>
         <button id="nao" type="button">Não, agora não</button></div>`;
       const doc = popup.document;
-      const quadro = doc.createElement('iframe');
-      quadro.title = 'Prévia da comanda';
-      quadro.setAttribute('sandbox', '');
+      const setores = Array.isArray(atual.setores) ? atual.setores : [];
+      const quadros = setores.length
+        ? setores.map((documento) => {
+            const quadroSetor = doc.createElement('iframe');
+            quadroSetor.title = `Prévia da comanda ${documento.setor}`;
+            quadroSetor.setAttribute('sandbox', '');
+            quadroSetor.srcdoc = documento.html;
+            return quadroSetor;
+          })
+        : [];
+      const quadro = quadros[0] || doc.createElement('iframe');
+      if (!quadros.length) {
+        quadro.title = 'Prévia da comanda';
+        quadro.setAttribute('sandbox', '');
+      }
       const mensagem = doc.getElementById('mensagem');
       const sim = doc.getElementById('sim');
       const nao = doc.getElementById('nao');
@@ -2320,8 +2389,13 @@ function loadPedidos() {
         }
         pintarConferencia();
       });
-      quadro.srcdoc = atual.html;
-      doc.getElementById('comanda').appendChild(quadro);
+      if (quadros.length) {
+        const container = doc.getElementById('comanda');
+        quadros.forEach((quadroSetor) => container.appendChild(quadroSetor));
+      } else {
+        quadro.srcdoc = atual.html;
+        doc.getElementById('comanda').appendChild(quadro);
+      }
       popup.focus();
     } catch (err) {
       atual.etapa = 'falha_previa';

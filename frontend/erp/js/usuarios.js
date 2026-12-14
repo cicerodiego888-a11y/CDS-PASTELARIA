@@ -2,6 +2,8 @@
  * Módulo Usuários — gestão via /api/auth/usuarios
  */
 
+let usuariosEmMemoria = new Map();
+
 function getUsernameLogadoUsuarios() {
     try {
         return (typeof obterUsuarioLogado === 'function' ? obterUsuarioLogado() : {}).username || '';
@@ -11,51 +13,115 @@ function getUsernameLogadoUsuarios() {
 }
 
 function escapeHtmlUsuarios(s) {
-    if (!s) return '';
-    const div = document.createElement('div');
-    div.textContent = s;
-    return div.innerHTML;
+    return String(s == null ? '' : s).replace(/[&<>"']/g, (caractere) => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;'
+    })[caractere]);
+}
+
+function idUsuarioSeguro(valor) {
+    const id = Number(valor);
+    return Number.isSafeInteger(id) && id > 0 ? String(id) : '';
+}
+
+function renderBlocosPermissoesUsuario(catalogo, selecionadas = []) {
+    const selecionadasSet = new Set(Array.isArray(selecionadas) ? selecionadas : []);
+    const grupos = Array.isArray(catalogo?.grupos) ? catalogo.grupos : [];
+
+    return grupos.map((grupo) => {
+        const permissoes = Array.isArray(grupo.permissoes) ? grupo.permissoes : [];
+        const itens = permissoes.length
+            ? permissoes.map((permissao) => {
+                const id = escapeHtmlUsuarios(permissao.id);
+                const selecionada = selecionadasSet.has(permissao.id);
+                const estado = permissao.estado_integracao || 'efetiva';
+                const selecionavel = permissao.selecionavel !== false;
+                const preparada = estado === 'preparada';
+                const badgeEstado = preparada
+                    ? 'Preparada'
+                    : estado === 'nao_integrada' ? 'Não integrada' : 'Efetiva';
+                return `
+                    <div class="col-md-6 mb-2">
+                        <div class="form-check border rounded p-3 h-100">
+                            <input
+                                type="checkbox"
+                                class="form-check-input permissao-usuario"
+                                id="permissao_usuario_${id}"
+                                value="${id}"
+                                data-permission-name="${escapeHtmlUsuarios(permissao.nome)}"
+                                ${selecionada ? 'checked' : ''}>
+                            <label class="form-check-label fw-semibold" for="permissao_usuario_${id}">
+                                ${escapeHtmlUsuarios(permissao.nome)}
+                                <span class="badge ${selecionavel ? 'bg-success' : 'bg-secondary'} ms-1">
+                                    ${badgeEstado}
+                                </span>
+                            </label>
+                            <div class="small text-muted mt-1">${escapeHtmlUsuarios(permissao.descricao)}</div>
+                            <div class="small mt-1"><strong>Módulo:</strong> ${escapeHtmlUsuarios(permissao.modulo)} · <strong>Operação:</strong> ${escapeHtmlUsuarios(permissao.operacao)}</div>
+                            ${estado !== 'efetiva' ? '<div class="small text-warning mt-1">Registro selecionável; autorização operacional ainda não integrada.</div>' : ''}
+                        </div>
+                    </div>`;
+            }).join('')
+            : `<div class="col-12"><p class="small text-muted mb-0">${escapeHtmlUsuarios(grupo.observacao || 'Não há permissões individuais cadastradas neste grupo.')}</p></div>`;
+
+        return `
+            <section class="card mb-3">
+                <div class="card-header bg-light fw-semibold">${escapeHtmlUsuarios(grupo.nome)}</div>
+                <div class="card-body">
+                    ${grupo.observacao && permissoes.length
+                        ? `<p class="small text-muted">${escapeHtmlUsuarios(grupo.observacao)}</p>`
+                        : ''}
+                    <div class="row">${itens}</div>
+                </div>
+            </section>`;
+    }).join('');
 }
 
 function renderLinhaUsuario(u, inativo = false) {
-    const perfil = u.perfil || 'USUARIO';
+    const perfil = String(u.perfil || 'USUARIO').trim().toUpperCase();
+    const userId = idUsuarioSeguro(u.id);
     let badgePerfil = 'bg-secondary';
-    let labelPerfil = 'Usuário';
-    if (perfil === 'SUPER_ADMIN') {
-        badgePerfil = 'bg-dark';
-        labelPerfil = 'SUPER ADMIN';
-    } else if (perfil === 'ADMIN') {
-        badgePerfil = 'bg-danger';
-        labelPerfil = 'ADMIN';
-    }
+    const labelsPerfil = {
+        SUPER_ADMIN: ['bg-dark', 'SUPER ADMIN'],
+        ADMIN: ['bg-danger', 'ADMIN'],
+        USUARIO: ['bg-secondary', 'Usuário'],
+        SUPORTE: ['bg-info', 'SUPORTE'],
+        SUPERVISOR: ['bg-warning text-dark', 'SUPERVISOR'],
+        GERENTE: ['bg-primary', 'GERENTE']
+    };
+    const [classePerfil, labelPerfil] = labelsPerfil[perfil] || ['bg-secondary', escapeHtmlUsuarios(perfil || 'USUÁRIO')];
+    badgePerfil = classePerfil;
 
     let acoes = '';
-    if (podeGerenciarUsuariosSistema()) {
+    if (userId && podeGerenciarUsuariosSistema()) {
         acoes = u.username === getUsernameLogadoUsuarios()
             ? '<span class="text-muted small">você</span>'
             : (inativo
                 ? `
-                <button type="button" class="btn btn-sm btn-outline-success me-1" onclick="reativarUsuario(${u.id})" title="Reativar">
+                <button type="button" class="btn btn-sm btn-outline-success me-1" data-user-action="reactivate" data-user-id="${userId}" title="Reativar">
                     <i class="fas fa-user-check"></i>
                 </button>
-                <button type="button" class="btn btn-sm btn-outline-info me-1" onclick="abrirRelatorioUsuario(${u.id})" title="Relatório">
+                <button type="button" class="btn btn-sm btn-outline-info me-1" data-user-action="report" data-user-id="${userId}" title="Relatório">
                     <i class="fas fa-chart-bar"></i>
                 </button>
-                <button type="button" class="btn btn-sm btn-outline-danger" onclick="removerUsuario(${u.id})" title="Excluir permanentemente">
+                <button type="button" class="btn btn-sm btn-outline-danger" data-user-action="delete" data-user-id="${userId}" title="Excluir permanentemente">
                     <i class="fas fa-trash"></i>
                 </button>
             `
                 : `
-                <button type="button" class="btn btn-sm btn-outline-primary me-1" onclick='showModalNovoUsuario(${JSON.stringify(u)})' title="Editar">
+                <button type="button" class="btn btn-sm btn-outline-primary me-1" data-user-action="edit" data-user-id="${userId}" title="Editar">
                     <i class="fas fa-edit"></i>
                 </button>
-                <button type="button" class="btn btn-sm btn-outline-info me-1" onclick="abrirRelatorioUsuario(${u.id})" title="Relatório">
+                <button type="button" class="btn btn-sm btn-outline-info me-1" data-user-action="report" data-user-id="${userId}" title="Relatório">
                     <i class="fas fa-chart-bar"></i>
                 </button>
-                <button type="button" class="btn btn-sm btn-outline-warning me-1" onclick="desativarUsuario(${u.id})" title="Desativar">
+                <button type="button" class="btn btn-sm btn-outline-warning me-1" data-user-action="deactivate" data-user-id="${userId}" title="Desativar">
                     <i class="fas fa-user-slash"></i>
                 </button>
-                <button type="button" class="btn btn-sm btn-outline-danger" onclick="removerUsuario(${u.id})" title="Excluir permanentemente">
+                <button type="button" class="btn btn-sm btn-outline-danger" data-user-action="delete" data-user-id="${userId}" title="Excluir permanentemente">
                     <i class="fas fa-trash"></i>
                 </button>
             `);
@@ -63,13 +129,97 @@ function renderLinhaUsuario(u, inativo = false) {
 
     return `
         <tr>
+            <td>${escapeHtmlUsuarios(u.nome || u.username)}</td>
             <td>${escapeHtmlUsuarios(u.username)}</td>
             <td><span class="badge ${badgePerfil}">${labelPerfil}</span></td>
-            <td>${obterBadgePermissao(u.perfil)}</td>
+            <td>${(u.permissoes || []).length} permissões individuais</td>
             <td>${u.created_at ? formatDateTime(u.created_at) : '-'}</td>
             <td class="text-nowrap">${acoes}</td>
         </tr>
     `;
+}
+
+function atualizarUsuariosEmMemoria(...listas) {
+    usuariosEmMemoria = new Map();
+    for (const usuario of listas.flat()) {
+        const id = idUsuarioSeguro(usuario && usuario.id);
+        if (id) usuariosEmMemoria.set(Number(id), usuario);
+    }
+}
+
+function tratarAcaoUsuario(evento) {
+    const alvo = evento.target;
+    const botao = alvo && typeof alvo.closest === 'function'
+        ? alvo.closest('[data-user-action]')
+        : null;
+    if (!botao) return;
+
+    const id = Number(botao.dataset.userId);
+    if (!Number.isSafeInteger(id) || id <= 0) return;
+    evento.preventDefault();
+
+    switch (botao.dataset.userAction) {
+        case 'edit': {
+            const usuario = usuariosEmMemoria.get(id);
+            if (!usuario) {
+                showNotification('Não foi possível localizar os dados atuais do usuário.', 'warning');
+                return;
+            }
+            showModalNovoUsuario(usuario);
+            break;
+        }
+        case 'report':
+            abrirRelatorioUsuario(id);
+            break;
+        case 'deactivate':
+            desativarUsuario(id);
+            break;
+        case 'reactivate':
+            reativarUsuario(id);
+            break;
+        case 'delete':
+            removerUsuario(id);
+            break;
+        default:
+            break;
+    }
+}
+
+if (typeof document !== 'undefined') {
+    document.addEventListener('click', tratarAcaoUsuario);
+}
+
+function opcoesPerfilUsuario(usuario) {
+    const perfisBase = [
+        ['USUARIO', 'Usuário Comum'],
+        ['ADMIN', 'Administrador (ADMIN)'],
+        ['SUPER_ADMIN', 'Super Administrador']
+    ];
+    const perfilAtual = String(usuario?.perfil || 'USUARIO').trim().toUpperCase();
+    const perfisAuxiliares = ['SUPORTE', 'SUPERVISOR', 'GERENTE'];
+    if (perfisAuxiliares.includes(perfilAtual)) {
+        perfisBase.push([perfilAtual, `${perfilAtual} (perfil existente)`]);
+    }
+    return perfisBase.map(([valor, rotulo]) => `
+        <option value="${escapeHtmlUsuarios(valor)}" ${perfilAtual === valor ? 'selected' : ''}>
+            ${escapeHtmlUsuarios(rotulo)}
+        </option>`).join('');
+}
+
+function opcoesRoleUsuario(usuario) {
+    const opcoes = [
+        ['operador', 'Operador'],
+        ['admin', 'Administrador']
+    ];
+    const roleAtual = String(usuario?.role || 'operador').trim();
+    const roleNormalizada = roleAtual.toLowerCase();
+    if (!['operador', 'admin'].includes(roleNormalizada) && ['supervisor', 'gerente'].includes(roleNormalizada)) {
+        opcoes.push([roleAtual, `${roleAtual} (role existente)`]);
+    }
+    return opcoes.map(([valor, rotulo]) => `
+        <option value="${escapeHtmlUsuarios(valor)}" ${roleAtual.toLowerCase() === valor.toLowerCase() ? 'selected' : ''}>
+            ${escapeHtmlUsuarios(rotulo)}
+        </option>`).join('');
 }
 
 function loadUsuarios() {
@@ -91,6 +241,7 @@ function loadUsuarios() {
 }
 
 function renderUsuarios(usuarios, usuariosInativos) {
+    atualizarUsuariosEmMemoria(usuarios, usuariosInativos || []);
     const qtdAtivos = usuarios.length;
     const qtdInativos = usuariosInativos.length;
     const dicaFechada = localStorage.getItem('usuarios-dica-seguranca-fechada') === '1';
@@ -160,7 +311,8 @@ function renderUsuarios(usuarios, usuariosInativos) {
                         <table id="usuariosTable" class="table table-hover align-middle mb-0">
                             <thead class="table-light">
                                 <tr>
-                                    <th>Usuário</th>
+                                    <th>Nome</th>
+                                    <th>Login</th>
                                     <th>Perfil</th>
                                     <th>Permissões</th>
                                     <th>Cadastro</th>
@@ -168,7 +320,7 @@ function renderUsuarios(usuarios, usuariosInativos) {
                                 </tr>
                             </thead>
                             <tbody>
-                                ${usuarios.length ? usuarios.map(u => renderLinhaUsuario(u, false)).join('') : '<tr><td colspan="5" class="text-muted text-center py-4">Nenhum usuário ativo.</td></tr>'}
+                                ${usuarios.length ? usuarios.map(u => renderLinhaUsuario(u, false)).join('') : '<tr><td colspan="6" class="text-muted text-center py-4">Nenhum usuário ativo.</td></tr>'}
                             </tbody>
                         </table>
                     </div>
@@ -185,7 +337,8 @@ function renderUsuarios(usuarios, usuariosInativos) {
                         <table id="usuariosInativosTable" class="table table-hover align-middle mb-0">
                             <thead class="table-light">
                                 <tr>
-                                    <th>Usuário</th>
+                                    <th>Nome</th>
+                                    <th>Login</th>
                                     <th>Perfil</th>
                                     <th>Permissões</th>
                                     <th>Cadastro</th>
@@ -211,6 +364,119 @@ function fecharDicaSegurancaUsuarios() {
     $('#card-dica-seguranca-usuarios').fadeOut(200);
 }
 
+async function erroRespostaUsuarios(response, fallback) {
+    try {
+        const dados = await response.json();
+        return new Error(dados.error || dados.erro || fallback);
+    } catch (_) {
+        return new Error(`${fallback} (HTTP ${response.status}).`);
+    }
+}
+
+async function carregarPermissoesPorEmpresa(usuarioId, empresas, fetchFn = fetch) {
+    const token = localStorage.getItem('token');
+    const permissoes = {};
+    await Promise.all(empresas.map(async (empresaId) => {
+        const idEmpresa = Number(empresaId);
+        if (!Number.isSafeInteger(idEmpresa) || idEmpresa <= 0) {
+            throw new Error('A lista de empresas vinculadas contém um identificador inválido.');
+        }
+        const response = await fetchFn(
+            `${API_URL}/auth/usuarios/${usuarioId}/empresas/${idEmpresa}/permissoes`,
+            { headers: { Authorization: `Bearer ${token}` } }
+        );
+        if (!response.ok) {
+            throw await erroRespostaUsuarios(response, `Falha ao carregar permissões da empresa ${idEmpresa}.`);
+        }
+        const dados = await response.json();
+        if (!dados || !dados.permissoes || typeof dados.permissoes !== 'object' ||
+            Array.isArray(dados.permissoes)) {
+            throw new Error(`Resposta incompleta de permissões da empresa ${idEmpresa}.`);
+        }
+        permissoes[idEmpresa] = dados.permissoes;
+    }));
+    return permissoes;
+}
+
+function estadoPermissaoEmpresa(permissoes, permissao) {
+    if (!Object.prototype.hasOwnProperty.call(permissoes || {}, permissao)) return 'HERDAR';
+    return Number(permissoes[permissao]) === 1 ? 'PERMITIR' : 'NEGAR';
+}
+
+function renderBlocoPermissoesEmpresa(catalogo, empresaId, permissoesEmpresa) {
+    const idEmpresa = idUsuarioSeguro(empresaId);
+    if (!idEmpresa) throw new Error('O identificador da empresa é inválido.');
+    const mapa = permissoesEmpresa || {};
+    return catalogo.permissoes.map((permissao) => {
+        const estado = estadoPermissaoEmpresa(mapa, permissao.id);
+        const selecionavel = permissao.estado_integracao === 'efetiva' && permissao.selecionavel !== false;
+        if (!selecionavel) {
+            return `
+                <div class="col-md-4 mb-2">
+                    <div class="fw-semibold">${escapeHtmlUsuarios(permissao.nome)}</div>
+                    <small class="d-block text-muted">${escapeHtmlUsuarios(permissao.descricao)}</small>
+                    <small class="d-block text-muted">
+                        Estado empresarial não aplicado; estado atual ${estado} registrado no catálogo do usuário.
+                    </small>
+                </div>`;
+        }
+        return `
+            <div class="col-md-4 mb-2">
+                <label class="form-label small fw-semibold" for="permissao_empresa_${idEmpresa}_${escapeHtmlUsuarios(permissao.id)}">
+                    ${escapeHtmlUsuarios(permissao.nome)}
+                </label>
+                <select class="form-select form-select-sm permissao-empresa"
+                    id="permissao_empresa_${idEmpresa}_${escapeHtmlUsuarios(permissao.id)}"
+                    data-empresa="${idEmpresa}" data-permissao="${escapeHtmlUsuarios(permissao.id)}">
+                    <option value="HERDAR" ${estado === 'HERDAR' ? 'selected' : ''}>Herdar permissão global</option>
+                    <option value="PERMITIR" ${estado === 'PERMITIR' ? 'selected' : ''}>Permitir nesta empresa</option>
+                    <option value="NEGAR" ${estado === 'NEGAR' ? 'selected' : ''}>Negar nesta empresa</option>
+                </select>
+                <small class="d-block text-muted">${escapeHtmlUsuarios(permissao.descricao)}</small>
+            </div>`;
+    }).join('');
+}
+
+async function salvarPermissoesPorEmpresa(usuarioId, alteracoes, fetchFn = fetch) {
+    const idUsuario = idUsuarioSeguro(usuarioId);
+    if (!idUsuario) throw new Error('O identificador do usuário é inválido.');
+    if (!Array.isArray(alteracoes)) {
+        throw new Error('A lista de permissões empresariais é inválida.');
+    }
+    const token = localStorage.getItem('token');
+    const loteEmpresas = [];
+    for (const alteracao of alteracoes) {
+        const empresaId = Number(alteracao.empresaId);
+        if (!Number.isSafeInteger(empresaId) || empresaId <= 0 || !Array.isArray(alteracao.permissoes)) {
+            throw new Error('Uma permissão empresarial contém identificador inválido.');
+        }
+        const vistos = new Set();
+        for (const item of alteracao.permissoes) {
+            if (!item || typeof item.permissao !== 'string' || !item.permissao ||
+                !['HERDAR', 'PERMITIR', 'NEGAR'].includes(item.estado) || vistos.has(item.permissao)) {
+                throw new Error('O estado de uma permissão empresarial é inválido.');
+            }
+            vistos.add(item.permissao);
+        }
+        loteEmpresas.push({
+            empresaId,
+            permissoes: alteracao.permissoes
+        });
+    }
+    const url = `${API_URL}/auth/usuarios/${idUsuario}/empresas/permissoes`;
+    const response = await fetchFn(url, {
+        method: 'PUT',
+        headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ empresas: loteEmpresas })
+    });
+    if (!response.ok) {
+        throw await erroRespostaUsuarios(response, 'Falha ao salvar o lote de permissões empresariais.');
+    }
+}
+
 async function showModalNovoUsuario(usuario = null) {
     if (!podeGerenciarUsuariosSistema()) {
         showNotification('Você não tem permissão para gerenciar usuários.', 'warning');
@@ -218,44 +484,106 @@ async function showModalNovoUsuario(usuario = null) {
     }
 
     const editando = !!usuario;
+    const idEdicao = editando ? idUsuarioSeguro(usuario.id) : '';
+    if (editando && !idEdicao) {
+        showNotification('O identificador do usuário é inválido; a edição foi bloqueada.', 'warning');
+        return;
+    }
     const permissoesUsuario = usuario?.permissoes || [];
 
-    let permissoesLista = null;
+    let catalogoPermissoes;
     try {
-        const resp = await fetch(`${API_URL}/auth/permissoes-disponiveis`, {
+        const resp = await fetch(`${API_URL}/auth/usuarios/catalogo-permissoes`, {
             headers: { 'Authorization': `Bearer ${localStorage.getItem('token')}` }
         });
-        if (resp.ok) {
-            const data = await resp.json();
-            permissoesLista = Array.isArray(data) ? data : null;
+        if (!resp.ok) {
+            throw new Error('Não foi possível carregar o catálogo de permissões.');
         }
-    } catch (e) {
-        console.warn('Não foi possível obter permissões do servidor, usando fallback.');
+        catalogoPermissoes = await resp.json();
+        if (!catalogoPermissoes || !Array.isArray(catalogoPermissoes.permissoes) ||
+            !Array.isArray(catalogoPermissoes.grupos)) {
+            throw new Error('O servidor retornou um catálogo de permissões inválido.');
+        }
+    } catch (erro) {
+        console.error('Falha ao carregar o catálogo de permissões:', erro);
+        showNotification(erro.message || 'Não foi possível carregar permissões.', 'warning');
+        return;
     }
 
-    const labelMap = {
-        pdv: 'PDV', vendas: 'Vendas', produtos: 'Produtos', clientes: 'Clientes', compras: 'Compras',
-        fornecedores: 'Fornecedores', financeiro: 'Financeiro', caixa: 'Caixa',
-        abrir_caixa: 'Abrir caixa', sangria_caixa: 'Sangria', suprimento_caixa: 'Adicionar dinheiro (suprimento)', fechar_caixa: 'Fechar caixa',
-        fiscal: 'Fiscal', configuracoes: 'Configurações', usuarios: 'Usuários', relatorios: 'Relatórios',
-        categorias: 'Categorias', auditoria: 'Auditoria', gerenciar_faixa_atacado: 'Gerenciar Faixa Atacado',
-        entrega_visualizar: 'Entrega — Visualizar',
-        entrega_criar: 'Entrega — Criar',
-        entrega_prestacao: 'Entrega — Prestação de Contas',
-        entrega_cancelar: 'Entrega — Cancelar',
-        entrega_reabrir: 'Entrega — Reabrir',
-        entrega_alterar_pagamento: 'Entrega — Alterar Pagamento'
-    };
+    // Sprint 01 — abrangência de empresas e vínculos do usuário em edição.
+    let empresasTodas = [];
+    let abrangenciaAtual = 'ESPECIFICAS';
+    let empresasVinculadas = [];
+    const permissoesPorEmpresa = {};
+    try {
+        const token = localStorage.getItem('token');
+        const respEmp = await fetch(`${API_URL}/empresas?ativo=1`, {
+            headers: { 'Authorization': `Bearer ${token}` }
+        });
+        if (!respEmp.ok) throw await erroRespostaUsuarios(respEmp, 'Falha ao carregar as empresas.');
+        const dataEmp = await respEmp.json();
+        if (!Array.isArray(dataEmp)) throw new Error('A resposta das empresas está incompleta.');
+        empresasTodas = dataEmp;
 
-    const fallback = Object.entries(labelMap).map(([k, v]) => [k, v]);
+        if (editando) {
+            const respAbr = await fetch(`${API_URL}/auth/usuarios/${idEdicao}/abrangencia-empresa`, {
+                headers: { 'Authorization': `Bearer ${token}` }
+            });
+            if (!respAbr.ok) throw await erroRespostaUsuarios(respAbr, 'Falha ao carregar a abrangência empresarial.');
+            const dataAbr = await respAbr.json();
+            if (!dataAbr || !['TODAS', 'ESPECIFICAS'].includes(String(dataAbr.modo || '').toUpperCase()) ||
+                !Array.isArray(dataAbr.empresas)) {
+                throw new Error('A resposta da abrangência empresarial está incompleta.');
+            }
+            abrangenciaAtual = String(dataAbr.modo).toUpperCase();
+            empresasVinculadas = dataAbr.empresas.map(Number);
+            if (empresasVinculadas.some((idEmpresa) => !Number.isSafeInteger(idEmpresa) || idEmpresa <= 0)) {
+                throw new Error('A lista de empresas vinculadas contém identificadores inválidos.');
+            }
+        }
+        if (editando && abrangenciaAtual === 'ESPECIFICAS') {
+            Object.assign(
+                permissoesPorEmpresa,
+                await carregarPermissoesPorEmpresa(idEdicao, empresasVinculadas)
+            );
+        }
+    } catch (e) {
+        console.error('Não foi possível carregar o contexto empresarial do usuário:', e);
+        showNotification(e.message || 'Falha ao carregar permissões empresariais. A edição foi bloqueada.', 'warning');
+        return;
+    }
 
-    const permissoesDisponiveis = (permissoesLista || []).length
-        ? permissoesLista.map(p => [p, labelMap[p] || (p.charAt(0).toUpperCase() + p.slice(1))])
-        : fallback;
+    const opcoesEmpresas = empresasTodas.map((e) => {
+        const idEmpresa = idUsuarioSeguro(e && e.id);
+        if (!idEmpresa) return '';
+        return `
+        <div class="form-check">
+            <input class="form-check-input empresa-especifica-check" type="checkbox"
+                id="emp_abr_${idEmpresa}" value="${idEmpresa}"
+                ${(empresasVinculadas.includes(Number(idEmpresa)) || (!editando && Number(idEmpresa) === 1)) ? 'checked' : ''}>
+            <label class="form-check-label" for="emp_abr_${idEmpresa}">
+                ${escapeHtmlUsuarios(e.nome_fantasia || e.razao_social || `Empresa #${e.id}`)}
+            </label>
+        </div>`;
+    }).join('');
+
+    const blocosPermissoesEmpresa = empresasVinculadas.map((eid) => {
+        const emp = empresasTodas.find((e) => Number(e.id) === Number(eid));
+        const nomeEmp = emp ? (emp.nome_fantasia || emp.razao_social || `Empresa #${eid}`) : `Empresa #${eid}`;
+        const mapa = permissoesPorEmpresa[eid] || {};
+        return `
+        <details class="border rounded p-2 mb-2" data-empresa-permissoes="${idUsuarioSeguro(eid)}">
+            <summary class="fw-bold" style="cursor:pointer">Permissões — ${escapeHtmlUsuarios(nomeEmp)}</summary>
+            <div class="row mt-2">
+                ${renderBlocoPermissoesEmpresa(catalogoPermissoes, eid, mapa)}
+            </div>
+            <small class="text-muted">HERDAR usa a permissão global; PERMITIR e NEGAR gravam uma decisão explícita para esta empresa.</small>
+        </details>`;
+    }).join('');
 
     const modalHtml = `
         <div class="modal fade" id="novoUsuarioModal" tabindex="-1">
-            <div class="modal-dialog modal-lg">
+            <div class="modal-dialog modal-xl modal-dialog-scrollable">
                 <div class="modal-content">
                     <div class="modal-header">
                         <h5 class="modal-title">${editando ? 'Editar usuário' : 'Novo usuário'}</h5>
@@ -263,7 +591,17 @@ async function showModalNovoUsuario(usuario = null) {
                     </div>
 
                     <div class="modal-body">
-                        <input type="hidden" id="usuario_id_edicao" value="${editando ? usuario.id : ''}">
+                        <input type="hidden" id="usuario_id_edicao" value="${idEdicao}">
+
+                        <div class="mb-3">
+                            <label class="form-label">Nome completo</label>
+                            <input
+                                type="text"
+                                class="form-control"
+                                id="novo_usuario_nome"
+                                value="${editando ? escapeHtmlUsuarios(usuario.nome || usuario.username) : ''}"
+                                required>
+                        </div>
 
                         <div class="mb-3">
                             <label class="form-label">Nome de usuário</label>
@@ -284,22 +622,32 @@ async function showModalNovoUsuario(usuario = null) {
                         </div>
 
                         <div class="mb-3">
+                            <label class="form-label">Situação do cadastro</label>
+                            <div>
+                                <span class="badge ${usuario?.ativo === 0 ? 'bg-secondary' : 'bg-success'}">
+                                    ${usuario?.ativo === 0 ? 'Desativado' : 'Ativo'}
+                                </span>
+                                <small class="text-muted ms-2">A situação é alterada pelas ações da lista de usuários.</small>
+                            </div>
+                        </div>
+
+                        <div class="mb-3">
                             <label class="form-label">Tipo de Acesso (role)</label>
                             <select class="form-control" id="novo_usuario_role" onchange="togglePermissoesUsuario()">
-                                <option value="operador" ${usuario?.role === 'operador' ? 'selected' : ''}>Operador</option>
-                                <option value="admin" ${usuario?.role === 'admin' ? 'selected' : ''}>Administrador</option>
+                                ${opcoesRoleUsuario(usuario)}
                             </select>
                         </div>
 
                         <div class="mb-3">
                             <label class="form-label">Perfil de Permissão</label>
                             <select class="form-control" id="novo_usuario_perfil">
-                                <option value="USUARIO" ${(usuario?.perfil || 'USUARIO') === 'USUARIO' ? 'selected' : ''}>Usuário Comum</option>
-                                <option value="ADMIN" ${usuario?.perfil === 'ADMIN' ? 'selected' : ''}>Administrador (ADMIN)</option>
-                                <option value="SUPER_ADMIN" ${usuario?.perfil === 'SUPER_ADMIN' ? 'selected' : ''}>Super Administrador</option>
+                                ${opcoesPerfilUsuario(usuario)}
                             </select>
                             <small class="text-muted">
                                 SUPER_ADMIN: pode tudo | ADMIN: pode gerenciar usuários comuns | USUARIO: acesso limitado
+                                ${['SUPORTE', 'SUPERVISOR', 'GERENTE'].includes(String(usuario?.perfil || '').toUpperCase())
+                                    ? ` | ${escapeHtmlUsuarios(usuario.perfil)} é preservado sem conversão automática.`
+                                    : ''}
                             </small>
                         </div>
 
@@ -321,23 +669,38 @@ async function showModalNovoUsuario(usuario = null) {
                         </div>
 
                         <div id="boxPermissoesUsuario">
-                            <label class="form-label fw-bold">Permissões do operador</label>
+                            <h6 class="fw-bold">Permissões individuais</h6>
+                            <p id="avisoPermissoesRole" class="small text-info"></p>
+                            <p class="small text-muted">
+                                A seleção explícita é independente de role, perfil e licenciamento.
+                                Permissões preparadas e não integradas podem ser registradas; sua autorização operacional é aplicada apenas quando houver consumidor integrado.
+                            </p>
+                            <div id="resumoPermissoesUsuario" class="alert alert-light border small"></div>
+                            ${renderBlocosPermissoesUsuario(catalogoPermissoes, permissoesUsuario)}
+                        </div>
 
-                            <div class="row">
-                                ${permissoesDisponiveis.map(([valor, label]) => `
-                                    <div class="col-md-4 mb-2">
-                                        <label class="form-check">
-                                            <input 
-                                                type="checkbox" 
-                                                class="form-check-input permissao-usuario" 
-                                                value="${valor}"
-                                                ${permissoesUsuario.includes(valor) ? 'checked' : ''}
-                                            >
-                                            <span class="form-check-label">${label}</span>
-                                        </label>
-                                    </div>
-                                `).join('')}
+                        <div class="mb-3" id="boxAbrangenciaEmpresas">
+                            <label class="form-label fw-bold">Abrangência de empresas</label>
+                            <div class="form-check">
+                                <input class="form-check-input" type="radio" name="empresa_abrangencia"
+                                    id="abr_todas" value="TODAS" ${abrangenciaAtual === 'TODAS' ? 'checked' : ''}>
+                                <label class="form-check-label" for="abr_todas">Todas as empresas</label>
+                                <small class="text-muted d-block">Opera em todas as empresas ativas, inclusive as futuras.</small>
                             </div>
+                            <div class="form-check">
+                                <input class="form-check-input" type="radio" name="empresa_abrangencia"
+                                    id="abr_especificas" value="ESPECIFICAS" ${abrangenciaAtual !== 'TODAS' ? 'checked' : ''}>
+                                <label class="form-check-label" for="abr_especificas">Empresas específicas</label>
+                            </div>
+                            <div id="boxEmpresasEspecificas" class="border rounded p-2 mt-2 ${abrangenciaAtual === 'TODAS' ? 'd-none' : ''}">
+                                ${opcoesEmpresas || '<small class="text-muted">Nenhuma empresa ativa cadastrada.</small>'}
+                                <small class="text-muted d-block mt-1">Sem empresa marcada, o usuário fica sem acesso empresarial.</small>
+                            </div>
+                        </div>
+
+                        <div id="boxPermissoesPorEmpresa" class="mb-3 ${abrangenciaAtual === 'TODAS' || !editando ? 'd-none' : ''}">
+                            <label class="form-label fw-bold">Permissões por empresa</label>
+                            ${blocosPermissoesEmpresa || '<small class="text-muted">Selecione empresas específicas para configurar permissões por CNPJ.</small>'}
                         </div>
 
                         <div id="novo-usuario-erro" class="alert alert-danger py-2 d-none"></div>
@@ -361,6 +724,13 @@ async function showModalNovoUsuario(usuario = null) {
     $('#modal-container').html(modalHtml);
     $('#novoUsuarioModal').modal('show');
     togglePermissoesUsuario();
+    atualizarResumoPermissoesUsuario();
+    $('#boxPermissoesUsuario').on('change', '.permissao-usuario', atualizarResumoPermissoesUsuario);
+    $('input[name="empresa_abrangencia"]').off('change.abrangencia').on('change.abrangencia', function () {
+        const especificas = $('input[name="empresa_abrangencia"]:checked').val() === 'ESPECIFICAS';
+        $('#boxEmpresasEspecificas').toggleClass('d-none', !especificas);
+        $('#boxPermissoesPorEmpresa').toggleClass('d-none', !especificas || !$('#usuario_id_edicao').val());
+    });
 }
 
 function salvarNovoUsuario() {
@@ -369,8 +739,10 @@ function salvarNovoUsuario() {
         return;
     }
 
-    const id = $('#usuario_id_edicao').val();
+    const idInformado = $('#usuario_id_edicao').val();
+    const id = idInformado ? idUsuarioSeguro(idInformado) : '';
     const username = $('#novo_usuario_login').val().trim();
+    const nome = $('#novo_usuario_nome').val().trim();
     const password = $('#novo_usuario_senha').val();
     const role = $('#novo_usuario_role').val();
     const perfil = $('#novo_usuario_perfil').val();
@@ -385,18 +757,30 @@ function salvarNovoUsuario() {
     const $err = $('#novo-usuario-erro');
     $err.addClass('d-none').text('');
 
-    if (!id && (!username || !password)) {
-        $err.removeClass('d-none').text('Preencha usuário e senha.');
+    if (!nome || (!id && (!username || !password))) {
+        $err.removeClass('d-none').text('Preencha nome, usuário e senha.');
+        return;
+    }
+    if (idInformado && !id) {
+        $err.removeClass('d-none').text('O identificador do usuário é inválido.');
         return;
     }
 
+    const abrangencia = $('input[name="empresa_abrangencia"]:checked').val() || 'ESPECIFICAS';
+    const empresasSel = abrangencia === 'ESPECIFICAS'
+        ? $('.empresa-especifica-check:checked').map(function () { return Number($(this).val()); }).get()
+        : null;
+
     const payload = {
         username,
+        nome,
         password,
         role,
         perfil,
         pode_alterar_senhas: podeAlterarSenhas,
-        permissoes
+        permissoes,
+        empresa_abrangencia: abrangencia,
+        ...(empresasSel ? { empresas: empresasSel } : {})
     };
 
     $.ajax({
@@ -404,7 +788,42 @@ function salvarNovoUsuario() {
         method: id ? 'PUT' : 'POST',
         contentType: 'application/json',
         data: JSON.stringify(payload),
-        success: function () {
+        success: async function (resp) {
+            const uidSalvo = id || idUsuarioSeguro(resp && resp.id);
+            if (!id && uidSalvo) {
+                $('#usuario_id_edicao').val(uidSalvo);
+                $('#novo_usuario_login').prop('disabled', true);
+                $('#novoUsuarioModal .modal-title').text('Editar usuário');
+                $('#novoUsuarioModal .modal-footer .btn-primary').text('Salvar alterações');
+            }
+            if (abrangencia === 'ESPECIFICAS') {
+                if (!uidSalvo) {
+                    $err.removeClass('d-none').text('Usuário salvo, mas a resposta não trouxe um identificador válido para as permissões empresariais.');
+                    return;
+                }
+                try {
+                    const alteracoesPorEmpresa = new Map();
+                    $('.permissao-empresa:not(:disabled)').each(function () {
+                        const empresaId = idUsuarioSeguro($(this).data('empresa'));
+                        const permissao = $(this).data('permissao');
+                        if (!empresaId || typeof permissao !== 'string' || !permissao) {
+                            throw new Error('O formulário contém uma permissão empresarial inválida.');
+                        }
+                        if (!alteracoesPorEmpresa.has(empresaId)) {
+                            alteracoesPorEmpresa.set(empresaId, { empresaId, permissoes: [] });
+                        }
+                        alteracoesPorEmpresa.get(empresaId).permissoes.push({
+                            permissao,
+                            estado: $(this).val()
+                        });
+                    });
+                    await salvarPermissoesPorEmpresa(uidSalvo, [...alteracoesPorEmpresa.values()]);
+                } catch (erro) {
+                    $err.removeClass('d-none').text(`Dados do usuário salvos, mas ${erro.message}`);
+                    showNotification('O usuário foi salvo, mas houve falha ao salvar permissões empresariais.', 'warning');
+                    return;
+                }
+            }
             $('#novoUsuarioModal').modal('hide');
             showNotification(id ? 'Usuário atualizado com sucesso!' : 'Usuário cadastrado com sucesso!');
             loadUsuarios();
@@ -421,12 +840,23 @@ function salvarNovoUsuario() {
 
 function togglePermissoesUsuario() {
     const role = $('#novo_usuario_role').val();
+    const aviso = role === 'admin'
+        ? 'O role Administrador mantém os privilégios definidos pelas regras atuais do sistema; estas permissões individuais são registros separados.'
+        : 'As permissões individuais são avaliadas separadamente do role, do perfil e do licenciamento.';
+    $('#avisoPermissoesRole').text(aviso);
+}
 
-    if (role === 'admin') {
-        $('#boxPermissoesUsuario').hide();
-    } else {
-        $('#boxPermissoesUsuario').show();
-    }
+function atualizarResumoPermissoesUsuario() {
+    const nomes = $('.permissao-usuario:checked')
+        .map(function () {
+            return $(this).data('permission-name');
+        })
+        .get();
+    $('#resumoPermissoesUsuario').text(
+        nomes.length
+            ? `Selecionadas (${nomes.length}): ${nomes.join(', ')}`
+            : 'Nenhuma permissão individual selecionada.'
+    );
 }
 
 function obterBadgePermissao(perfil) {
@@ -465,6 +895,7 @@ async function carregarUsuarios() {
 }
 
 function renderizarUsuarios(usuarios) {
+    atualizarUsuariosEmMemoria(usuarios);
     const tbody = document.querySelector('#usuariosTable tbody');
     if (!tbody) return;
     tbody.innerHTML = usuarios.map(u => renderLinhaUsuario(u, false)).join('');
@@ -737,5 +1168,23 @@ async function abrirRelatorioUsuario(usuarioId) {
     }
 }
 
-window.fecharDicaSegurancaUsuarios = fecharDicaSegurancaUsuarios;
-window.abrirRelatorioUsuario = abrirRelatorioUsuario;
+if (typeof window !== 'undefined') {
+    window.fecharDicaSegurancaUsuarios = fecharDicaSegurancaUsuarios;
+    window.abrirRelatorioUsuario = abrirRelatorioUsuario;
+}
+
+if (typeof module !== 'undefined' && module.exports) {
+    module.exports = {
+        escapeHtmlUsuarios,
+        idUsuarioSeguro,
+        renderBlocosPermissoesUsuario,
+        renderLinhaUsuario,
+        estadoPermissaoEmpresa,
+        renderBlocoPermissoesEmpresa,
+        opcoesPerfilUsuario,
+        opcoesRoleUsuario,
+        carregarPermissoesPorEmpresa,
+        salvarPermissoesPorEmpresa,
+        tratarAcaoUsuario
+    };
+}

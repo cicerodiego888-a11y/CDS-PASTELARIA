@@ -1466,31 +1466,6 @@ async function salvarConfiguracoesAvancadas() {
             tipoImplantacao,
             modo_confirmacao_fiscal: modoConfirmacaoFiscal,
             porta,
-            habilitar_vendas_entrega: $('#cfgHabilitarVendasEntrega').length
-                ? $('#cfgHabilitarVendasEntrega').is(':checked')
-                : !!(servidorAtual.habilitar_vendas_entrega || (servidorAtual.recursos && servidorAtual.recursos.vendasEntrega)),
-            habilitar_expedicao: $('#cfgHabilitarFaturamento').length
-                ? $('#cfgHabilitarFaturamento').is(':checked')
-                : !!(servidorAtual.habilitar_expedicao
-                    || servidorAtual.habilitar_faturamento
-                    || (servidorAtual.recursos && (servidorAtual.recursos.expedicao || servidorAtual.recursos.faturamento))),
-            habilitar_faturamento: $('#cfgHabilitarFaturamento').length
-                ? $('#cfgHabilitarFaturamento').is(':checked')
-                : !!(servidorAtual.habilitar_expedicao
-                    || servidorAtual.habilitar_faturamento
-                    || (servidorAtual.recursos && (servidorAtual.recursos.expedicao || servidorAtual.recursos.faturamento))),
-            modulo_pdv: $('#cfgModuloPdv').length ? $('#cfgModuloPdv').is(':checked') : (servidorAtual.modulo_pdv !== false),
-            modulo_historico_vendas: $('#cfgModuloHistoricoVendas').length
-                ? $('#cfgModuloHistoricoVendas').is(':checked')
-                : (servidorAtual.modulo_historico_vendas != null
-                    ? !!servidorAtual.modulo_historico_vendas
-                    : (servidorAtual.recursos && servidorAtual.recursos.historicoVendas) !== false),
-            modulo_pedidos: $('#cfgModuloPedidos').length ? $('#cfgModuloPedidos').is(':checked') : !!servidorAtual.modulo_pedidos,
-            modulo_nfe: $('#cfgModuloNfe').length ? $('#cfgModuloNfe').is(':checked') : (servidorAtual.modulo_nfe !== false),
-            modulo_nfce: $('#cfgModuloNfce').length ? $('#cfgModuloNfce').is(':checked') : (servidorAtual.modulo_nfce !== false),
-            modulo_compra_facil: $('#cfgModuloCompraFacil').length ? $('#cfgModuloCompraFacil').is(':checked') : !!servidorAtual.modulo_compra_facil,
-            modulo_marketplace: $('#cfgModuloMarketplace').length ? $('#cfgModuloMarketplace').is(':checked') : !!servidorAtual.modulo_marketplace,
-            modulo_crm: $('#cfgModuloCrm').length ? $('#cfgModuloCrm').is(':checked') : !!servidorAtual.modulo_crm,
             licenca_dias_aviso: Number($('#cfgLicencaDiasAviso').val() || servidorAtual.licenca_dias_aviso || 3),
             licenca_chave_pix: $('#cfgLicencaChavePix').length
                 ? String($('#cfgLicencaChavePix').val() || '').trim()

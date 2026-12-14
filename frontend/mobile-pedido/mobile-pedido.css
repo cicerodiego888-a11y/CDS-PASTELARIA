@@ -35,10 +35,22 @@ body {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 12px;
-  padding: 12px 16px;
+  gap: 8px;
+  padding: 8px 12px;
   background: var(--mp-marca);
   color: #fff;
+}
+
+.mp-topo .mp-topo-texto,
+.mi-info-interna {
+  display: none !important;
+}
+
+.mp-topo .mp-logo {
+  width: 36px;
+  height: 36px;
+  object-fit: contain;
+  flex: 0 0 36px;
 }
 
 .mp-modulos {
@@ -77,6 +89,13 @@ body {
   font-size: 1.25rem;
   font-weight: 700;
   text-decoration: none;
+}
+
+/* display:flex acima sobrescreve o [hidden] do UA — módulos sem permissão devem sumir */
+.mi-modulo[hidden],
+.mi-entrada [hidden],
+.mp-btn[hidden] {
+  display: none !important;
 }
 
 .mi-estado {

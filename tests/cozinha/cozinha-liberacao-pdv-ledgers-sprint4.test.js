@@ -157,208 +157,104 @@ async function cancelar(db, qty = 500) {
   `, [qty]);
 }
 
-describe('Sprint 4 — liberação central por ledgers', () => {
-  it('pedido sem cozinha continua liberado', async () => {
+/**
+ * PEDIDOS-02 — a liberação para venda no PDV não depende mais do estágio de
+ * preparação, da retirada pelo garçom, dos ledgers da cozinha ou de eventos
+ * de retirada. Permanecem somente as validações comerciais.
+ */
+describe('PEDIDOS-02 — liberação PDV independente da cozinha', () => {
+  it('pedido sem dados de cozinha é liberado', async () => {
     const db = await openDb();
     await schema(db);
-    await run(db, 'INSERT INTO pedidos(id,empresa_id,codigo) VALUES (11,1,\'AVULSO\')');
-    await run(db, 'INSERT INTO pedidos_itens(id,pedido_id,produto_id,quantidade,subtotal,classificacao_operacional_snapshot) VALUES (21,11,31,1,10,\'NAO_COZINHA\')');
-    await executarMigracaoSprint1(db, { isolamentoExplicito: true });
-    await executarMigracaoSprint2(db, { isolamentoExplicito: true });
-    assert.equal((await validarLiberacaoPdv({ pedidoId: 11, empresaId: 1 }, { db })).liberado, true);
+    await run(db, 'INSERT INTO pedidos(id,empresa_id,codigo,status) VALUES (11,1,\'P11\',\'PEDIDO\')');
+    await run(db, 'INSERT INTO pedidos_itens(id,pedido_id,produto_id,quantidade) VALUES (21,11,30,1)');
+    const out = await validarLiberacaoPdv({ pedidoId: 11, empresaId: 1 }, { db });
+    assert.equal(out.liberado, true);
+    assert.deepEqual(out.pendencias, []);
     await close(db);
   });
 
-  it('bloqueia item pronto sem retirada individual', async () => {
+  it('item em preparação sem retirada é liberado', async () => {
     const db = await openDb();
     await schema(db);
     await seed(db);
-    await assert.rejects(
-      () => validarLiberacaoPdv({ pedidoId: 10, empresaId: 1 }, { db }),
-      (err) => err.codigo === 'COZINHA_RETIRADA_PENDENTE'
-        && err.pendencias[0].qty_pendente === 2000
-        && err.pendencias[0].qty_retirada_liquida === 0
-    );
+    await run(db, "UPDATE cozinha_itens SET estado_preparacao='EM_PREPARACAO' WHERE id=70");
+    await run(db, "UPDATE cozinha_rodadas SET estado_preparacao='EM_PREPARACAO' WHERE id=50");
+    const out = await validarLiberacaoPdv({ pedidoId: 10, empresaId: 1 }, { db });
+    assert.equal(out.liberado, true);
     await close(db);
   });
 
-  it('libera retirada integral', async () => {
+  it('item pronto sem retirada é liberado', async () => {
+    const db = await openDb();
+    await schema(db);
+    await seed(db);
+    const out = await validarLiberacaoPdv({ pedidoId: 10, empresaId: 1 }, { db });
+    assert.equal(out.liberado, true);
+    await close(db);
+  });
+
+  it('retirada parcial no ledger é liberada', async () => {
+    const db = await openDb();
+    await schema(db);
+    await seed(db);
+    await retirar(db, 1000);
+    const out = await validarLiberacaoPdv({ pedidoId: 10, empresaId: 1 }, { db });
+    assert.equal(out.liberado, true);
+    await close(db);
+  });
+
+  it('retirada integral no ledger é liberada', async () => {
     const db = await openDb();
     await schema(db);
     await seed(db);
     await retirar(db, 2000);
-    assert.equal((await validarLiberacaoPdv({ pedidoId: 10, empresaId: 1 }, { db })).liberado, true);
+    const out = await validarLiberacaoPdv({ pedidoId: 10, empresaId: 1 }, { db });
+    assert.equal(out.liberado, true);
     await close(db);
   });
 
-  it('bloqueia pedido comercial cancelado mesmo com retirada integral no ledger', async () => {
-    const db = await openDb();
-    await schema(db);
-    await seed(db);
-    await retirar(db, 2000);
-    await run(db, `UPDATE pedidos SET status='CANCELADO' WHERE id=10`);
-    await assert.rejects(
-      () => validarLiberacaoPdv({ pedidoId: 10, empresaId: 1 }, { db }),
-      (err) => err.codigo === 'PEDIDO_CANCELADO' && err.statusCode === 409
-    );
-    await close(db);
-  });
-
-  it('cancelamento líquido reduz a exigível', async () => {
-    const db = await openDb();
-    await schema(db);
-    await seed(db);
-    await cancelar(db, 500);
-    await retirar(db, 1500);
-    assert.equal((await validarLiberacaoPdv({ pedidoId: 10, empresaId: 1 }, { db })).liberado, true);
-    await close(db);
-  });
-
-  it('retirada excedente bloqueia', async () => {
-    const db = await openDb();
-    await schema(db);
-    await seed(db);
-    await run(db, 'UPDATE pedidos_itens SET quantidade=1.000 WHERE id=20');
-    await retirar(db, 2000);
-    await assert.rejects(
-      () => validarLiberacaoPdv({ pedidoId: 10, empresaId: 1 }, { db }),
-      (err) => err.codigo === 'COZINHA_RETIRADA_PENDENTE'
-        && err.pendencias[0].motivo === 'RETIRADA_SUPERIOR_A_EXIGIVEL'
-    );
-    await close(db);
-  });
-
-  it('item sem rodada é bloqueado', async () => {
-    const db = await openDb();
-    await schema(db);
-    await seed(db);
-    await run(db, 'UPDATE cozinha_itens SET rodada_id=999');
-    await assert.rejects(
-      () => validarLiberacaoPdv({ pedidoId: 10, empresaId: 1 }, { db }),
-      (err) => err.codigo === 'COZINHA_RETIRADA_PENDENTE'
-        && err.pendencias.some((p) => p.motivo === 'RODADA_OU_ITEM_ORFAO')
-    );
-    await close(db);
-  });
-
-  it('rodada compartilhada filtra pelo pedido', async () => {
-    const db = await openDb();
-    await schema(db);
-    await seed(db);
-    await run(db, 'INSERT INTO pedidos(id,empresa_id,codigo) VALUES (11,1,\'P11\')');
-    await run(db, 'INSERT INTO pedidos_itens(id,pedido_id,produto_id,quantidade,subtotal) VALUES (21,11,31,1,10)');
-    await executarMigracaoSprint1(db, { isolamentoExplicito: true });
-    await run(db, `
-      INSERT INTO cozinha_itens(
-        id,empresa_id,unidade_id,rodada_id,comanda_id,pedido_id,pedido_item_id,
-        tipo_item,estado_preparacao,qty_solicitada_millis,qty_cancelada_millis
-      ) VALUES (71,1,40,50,60,11,21,'PASTEL','PRONTO',1000,0)
-    `);
-    await retirar(db, 2000);
-    await assert.rejects(
-      () => validarLiberacaoPdv({ pedidoId: 11, empresaId: 1 }, { db }),
-      (err) => err.codigo === 'COZINHA_RETIRADA_PENDENTE'
-    );
-    await close(db);
-  });
-
-  it('bebida exige entrega completa e retirada completa', async () => {
+  it('bebida com entrega pendente é liberada', async () => {
     const db = await openDb();
     await schema(db);
     await seed(db, 'BEBIDA');
-    await run(db, 'INSERT INTO cozinha_bebida_entregas(id,empresa_id,cozinha_item_id,rodada_id,qty_entregue_millis) VALUES (1,1,70,50,1000)');
-    await assert.rejects(
-      () => validarLiberacaoPdv({ pedidoId: 10, empresaId: 1 }, { db }),
-      (err) => err.pendencias[0].motivo === 'ENTREGA_BEBIDA_INCOMPLETA'
-    );
-    await run(db, 'UPDATE cozinha_bebida_entregas SET qty_entregue_millis=2000');
+    await run(db, 'INSERT INTO cozinha_bebida_entregas(empresa_id,cozinha_item_id,rodada_id,qty_entregue_millis) VALUES (1,70,50,1000)');
+    const out = await validarLiberacaoPdv({ pedidoId: 10, empresaId: 1 }, { db });
+    assert.equal(out.liberado, true);
+    await close(db);
+  });
+
+  it('cancelamento de cozinha não altera a liberação comercial', async () => {
+    const db = await openDb();
+    await schema(db);
+    await seed(db);
+    await cancelar(db, 2000);
+    const out = await validarLiberacaoPdv({ pedidoId: 10, empresaId: 1 }, { db });
+    assert.equal(out.liberado, true);
+    await close(db);
+  });
+
+  it('pedido comercial cancelado permanece bloqueado', async () => {
+    const db = await openDb();
+    await schema(db);
+    await seed(db);
     await retirar(db, 2000);
-    assert.equal((await validarLiberacaoPdv({ pedidoId: 10, empresaId: 1 }, { db })).liberado, true);
-    await close(db);
-  });
-
-  it('entrega de bebida acima do exigível é bloqueada', async () => {
-    const db = await openDb();
-    await schema(db);
-    await seed(db, 'BEBIDA');
-    await run(db, 'INSERT INTO cozinha_bebida_entregas(id,empresa_id,cozinha_item_id,rodada_id,qty_entregue_millis) VALUES (1,1,70,50,2500)');
-    await retirar(db, 2000);
+    await run(db, "UPDATE pedidos SET status='CANCELADO' WHERE id=10");
     await assert.rejects(
       () => validarLiberacaoPdv({ pedidoId: 10, empresaId: 1 }, { db }),
-      (err) => err.pendencias[0].motivo === 'ENTREGA_BEBIDA_ACIMA_DO_EXIGIVEL'
+      (err) => err.statusCode === 409 && err.codigo === 'PEDIDO_CANCELADO'
     );
     await close(db);
   });
 
-  it('mantém ambíguo o item sem KDS quando o cadastro não comprova sua exigibilidade', async () => {
+  it('pedido sem itens comerciais bloqueia', async () => {
     const db = await openDb();
     await schema(db);
     await seed(db);
-    await run(db, 'INSERT INTO pedidos_itens(id,pedido_id,empresa_id,produto_id,quantidade,subtotal) VALUES (21,10,1,31,1,10)');
+    await run(db, 'DELETE FROM pedidos_itens WHERE pedido_id=10');
     await assert.rejects(
       () => validarLiberacaoPdv({ pedidoId: 10, empresaId: 1 }, { db }),
-      (err) => err.pendencias.some((p) => p.motivo === 'CLASSIFICACAO_COZINHA_AMBIGUA')
-    );
-    await close(db);
-  });
-
-  it('identifica produto com ficha técnica como cozinha sem encaminhamento KDS', async () => {
-    const db = await openDb();
-    await schema(db);
-    await seed(db);
-    await run(db, 'UPDATE produtos SET tipo_operacional=\'COMERCIAL\', utiliza_ficha_tecnica=1 WHERE id=31');
-    await run(db, 'INSERT INTO pedidos_itens(id,pedido_id,empresa_id,produto_id,quantidade,subtotal) VALUES (21,10,1,31,1,10)');
-    await assert.rejects(
-      () => validarLiberacaoPdv({ pedidoId: 10, empresaId: 1 }, { db }),
-      (err) => err.pendencias.some((p) => p.motivo === 'ITEM_COZINHA_SEM_ENCAMINHAMENTO'
-        && p.tipo_cozinha === 'PASTEL'
-        && p.classificacao_motivo === 'comercial_utiliza_ficha_tecnica')
-    );
-    await close(db);
-  });
-
-  it('identifica bebida comercializável por categoria como cozinha sem encaminhamento KDS', async () => {
-    const db = await openDb();
-    await schema(db);
-    await seed(db);
-    await run(db, 'INSERT INTO categorias(id,nome) VALUES (8,\'Refrigerantes\')');
-    await run(db, 'UPDATE produtos SET tipo_operacional=\'INSUMO\', comercializavel=1, categoria_id=8 WHERE id=31');
-    await run(db, 'INSERT INTO pedidos_itens(id,pedido_id,empresa_id,produto_id,quantidade,subtotal) VALUES (21,10,1,31,1,10)');
-    await assert.rejects(
-      () => validarLiberacaoPdv({ pedidoId: 10, empresaId: 1 }, { db }),
-      (err) => err.pendencias.some((p) => p.motivo === 'ITEM_COZINHA_SEM_ENCAMINHAMENTO'
-        && p.tipo_cozinha === 'BEBIDA'
-        && p.classificacao_motivo === 'insumo_comercializavel_categoria_refrigerante')
-    );
-    await close(db);
-  });
-
-  it('não compensa entrega assimétrica entre duas bebidas', async () => {
-    const db = await openDb();
-    await schema(db);
-    await seed(db, 'BEBIDA');
-    await run(db, 'UPDATE cozinha_itens SET qty_solicitada_millis=1000 WHERE id=70');
-    await run(db, `
-      INSERT INTO cozinha_itens(
-        id,empresa_id,unidade_id,rodada_id,comanda_id,pedido_id,pedido_item_id,
-        tipo_item,estado_preparacao,qty_solicitada_millis,qty_cancelada_millis
-      ) VALUES (71,1,40,50,60,10,20,'BEBIDA','PRONTO',1000,0)
-    `);
-    await run(db, `
-      INSERT INTO cozinha_retirada_itens(
-        empresa_id,unidade_id,pedido_id,pedido_item_id,cozinha_item_id,rodada_id,
-        tipo_evento,qty_millis,operador_id,operacao_id,registrado_em
-      ) VALUES
-        (1,40,10,20,70,50,'RETIRADA_CONFIRMADA',1000,7,'ret-bebida-70',strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-        (1,40,10,20,71,50,'RETIRADA_CONFIRMADA',1000,7,'ret-bebida-71',strftime('%Y-%m-%dT%H:%M:%fZ','now'))
-    `);
-    await run(db, 'INSERT INTO cozinha_bebida_entregas(id,empresa_id,cozinha_item_id,rodada_id,qty_entregue_millis) VALUES (1,1,70,50,2000),(2,1,71,50,0)');
-    await assert.rejects(
-      () => validarLiberacaoPdv({ pedidoId: 10, empresaId: 1 }, { db }),
-      (err) => err.pendencias.some((p) =>
-        p.motivo === 'ENTREGA_BEBIDA_INCOMPLETA'
-        || p.motivo === 'ENTREGA_BEBIDA_ACIMA_DO_EXIGIVEL'
-      )
+      (err) => err.statusCode === 409 && err.codigo === 'PEDIDO_ITENS_INVALIDOS'
     );
     await close(db);
   });

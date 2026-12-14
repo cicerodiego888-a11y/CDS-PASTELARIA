@@ -45,6 +45,7 @@ const {
   fragmentoEstoqueEmpresaListagem,
   aplicarSaldosIdentificacaoPdv
 } = require('../services/estoque/leituraEstoqueEmpresaProduto');
+const { normalizarSetorDestinoCadastro } = require('../services/cozinha/cozinhaSetores');
 const {
   consultaSomenteVendaveis,
   sqlFiltroProdutoVendavelPdv,
@@ -2963,6 +2964,22 @@ router.post('/', validarUnidadeVolumeProduto, (req, res) => {
       code: 'PERSONALIZACAO_EXIGE_FICHA_TECNICA'
     });
   }
+  let setorDestinoGravar = 'NENHUM';
+  try {
+    const setorInformado = Object.prototype.hasOwnProperty.call(req.body, 'setor_destino')
+      || Object.prototype.hasOwnProperty.call(req.body, 'setorDestino');
+    const setorRaw = Object.prototype.hasOwnProperty.call(req.body, 'setor_destino')
+      ? req.body.setor_destino
+      : req.body.setorDestino;
+    if (setorInformado) {
+      setorDestinoGravar = normalizarSetorDestinoCadastro(setorRaw) || 'NENHUM';
+    }
+  } catch (setorErr) {
+    return res.status(setorErr.statusCode || 400).json({
+      error: setorErr.message,
+      code: setorErr.codigo || setorErr.code
+    });
+  }
   let precoPedidoGravar = null;
   if (precoPedidoBody !== undefined && precoPedidoBody !== null && String(precoPedidoBody).trim() !== '') {
     precoPedidoGravar = Number(precoPedidoBody);
@@ -3061,9 +3078,10 @@ router.post('/', validarUnidadeVolumeProduto, (req, res) => {
       permite_personalizacao_ingredientes,
       utiliza_ficha_tecnica,
       utiliza_volume, volume_valor, volume_unidade, volume_unidade_id,
-      comercializavel
+      comercializavel,
+      setor_destino
     )
-    VALUES (${Array(47).fill('?').join(', ')})
+    VALUES (${Array(48).fill('?').join(', ')})
   `, [
     codigoFinal, nome, nomeComercialGravar, categoria_id, subcategoria_id, unidade,
     preco_compra, lucro_percentual, preco_venda,
@@ -3095,7 +3113,8 @@ router.post('/', validarUnidadeVolumeProduto, (req, res) => {
     volumeComercialGravar.utiliza_volume ? volumeComercialGravar.volume_valor : null,
     volumeComercialGravar.utiliza_volume ? volumeComercialGravar.volume_unidade : null,
     volumeComercialGravar.utiliza_volume ? volumeComercialGravar.volume_unidade_id : null,
-    comercializavelGravar
+    comercializavelGravar,
+    setorDestinoGravar
   ],
     function(err) {
       if (err) {
@@ -3760,6 +3779,22 @@ router.put('/:id', (req, res, next) => {
         return res.status(tipoErr.statusCode || 400).json({
           error: tipoErr.message,
           code: tipoErr.code
+        });
+      }
+    }
+
+    if (Object.prototype.hasOwnProperty.call(bodyUpdates, 'setorDestino')
+      && !Object.prototype.hasOwnProperty.call(bodyUpdates, 'setor_destino')) {
+      bodyUpdates.setor_destino = bodyUpdates.setorDestino;
+      delete bodyUpdates.setorDestino;
+    }
+    if (Object.prototype.hasOwnProperty.call(bodyUpdates, 'setor_destino')) {
+      try {
+        bodyUpdates.setor_destino = normalizarSetorDestinoCadastro(bodyUpdates.setor_destino) || 'NENHUM';
+      } catch (setorErr) {
+        return res.status(setorErr.statusCode || 400).json({
+          error: setorErr.message,
+          code: setorErr.codigo || setorErr.code
         });
       }
     }

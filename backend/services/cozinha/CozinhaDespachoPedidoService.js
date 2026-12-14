@@ -105,6 +105,7 @@ function montarResultado(parcial) {
     pedido_id: parcial.pedido_id,
     unidade_id: parcial.unidade_id != null ? Number(parcial.unidade_id) : null,
     rodada_id: parcial.rodada_id != null ? Number(parcial.rodada_id) : null,
+    resolucao_status: parcial.resolucao_status || null,
     repetida: !!parcial.repetida,
     bloqueado: !!parcial.bloqueado,
     mensagem: parcial.mensagem || null,
@@ -582,8 +583,10 @@ async function despacharPedidoResolvido({
       codigo,
       empresa_id: empId,
       pedido_id: pedId,
+      resolucao_status: pedido.cozinha_resolucao_status || null,
       bloqueado: true,
-      mensagem: 'Pedido sem resolução de destino RESOLVIDO.'
+      mensagem: `Pedido sem resolução de destino RESOLVIDO ` +
+        `(cozinha_resolucao_status=${pedido.cozinha_resolucao_status || 'AUSENTE'}).`
     });
   }
 
@@ -855,7 +858,7 @@ async function despacharPedidoResolvido({
       });
     }
 
-    return montarResultado({
+    const resultadoOk = montarResultado({
       success: true,
       status: STATUS.CONCLUIDO,
       codigo: out && out.repetida
@@ -869,6 +872,11 @@ async function despacharPedidoResolvido({
       despacho: out,
       mensagem: null
     });
+    try {
+      const Push = require('./CozinhaPushNotificacaoService');
+      Push.dispararAposDespacho(resultadoOk, { db });
+    } catch (_push) { /* push opcional */ }
+    return resultadoOk;
   } catch (errDespacho) {
     const codigo = errDespacho && (errDespacho.codigo || errDespacho.code)
       ? String(errDespacho.codigo || errDespacho.code)

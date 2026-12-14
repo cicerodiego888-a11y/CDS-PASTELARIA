@@ -2428,14 +2428,28 @@ db.all(`
         const chaveFechamentoPdv = String(
           (req.__chaveFechamentoPdv || (req.body && req.body.chave_fechamento_pdv) || '')
         ).trim() || null;
+        const OrigemVendaService = require('./OrigemVendaService');
+        const exigirOrigemCodigo = Boolean(
+          req.body?.origem_venda_obrigatoria
+          || String(req.body?.origem_venda_modo || '').toUpperCase() === 'VENDA_POR_VALOR'
+        );
+        const origemResolvida = await OrigemVendaService.resolverOrigemParaVenda(
+          transacaoDb,
+          empresaIdVenda,
+          req.body?.origem_venda_codigo ?? req.body?.codigo_origem,
+          { exigirCodigo: exigirOrigemCodigo }
+        );
+        const origemSnap = OrigemVendaService.snapshotOrigemVenda(origemResolvida);
+        req.__origemVendaSnap = origemSnap;
         const venda = await runSqlite(transacaoDb, `
           INSERT INTO vendas (
             codigo, data_venda, cliente_id, total, valor_outros, desconto, acrescimo,
             forma_pagamento, status, caixa_sessao_id, caixa_id, terminal_id,
             operador_id, valor_fiscal, valor_nao_fiscal, status_pagamento,
             tef_transacao_id, mpfc_politica_snapshot, empresa_id, chave_fechamento_pdv,
-            origem_operacao, operador_nome_snapshot, terminal_tipo_snapshot
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'concluida', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            origem_operacao, operador_nome_snapshot, terminal_tipo_snapshot,
+            origem_venda_id, origem_venda_codigo, origem_venda_nome
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'concluida', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `, [
           codigo,
           data_venda,
@@ -2458,7 +2472,10 @@ db.all(`
           chaveFechamentoPdv,
           refsVenda.origemOperacao,
           refsVenda.operadorNomeSnapshot,
-          refsVenda.terminalTipoSnapshot
+          refsVenda.terminalTipoSnapshot,
+          origemSnap.origem_venda_id,
+          origemSnap.origem_venda_codigo,
+          origemSnap.origem_venda_nome
         ]);
         const id = venda.lastID;
 
@@ -2689,14 +2706,28 @@ const executarVenda = async () => {
       const chaveFechamentoPdv = String(
         (req.__chaveFechamentoPdv || (req.body && req.body.chave_fechamento_pdv) || '')
       ).trim() || null;
+      const OrigemVendaService = require('./OrigemVendaService');
+      const exigirOrigemCodigo = Boolean(
+        req.body?.origem_venda_obrigatoria
+        || String(req.body?.origem_venda_modo || '').toUpperCase() === 'VENDA_POR_VALOR'
+      );
+      const origemResolvida = await OrigemVendaService.resolverOrigemParaVenda(
+        transacaoDb,
+        empresaIdVenda,
+        req.body?.origem_venda_codigo ?? req.body?.codigo_origem,
+        { exigirCodigo: exigirOrigemCodigo }
+      );
+      const origemSnap = OrigemVendaService.snapshotOrigemVenda(origemResolvida);
+      req.__origemVendaSnap = origemSnap;
       const venda = await runSqlite(transacaoDb, `
         INSERT INTO vendas (
           codigo, data_venda, cliente_id, total, valor_outros, desconto, acrescimo,
           forma_pagamento, status, valor_recebido, caixa_sessao_id, caixa_id,
           terminal_id, cpf_cnpj_nota, operador_id, valor_fiscal, valor_nao_fiscal,
           status_pagamento, tef_transacao_id, mpfc_politica_snapshot, empresa_id,
-          chave_fechamento_pdv, origem_operacao, operador_nome_snapshot, terminal_tipo_snapshot
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'concluida', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          chave_fechamento_pdv, origem_operacao, operador_nome_snapshot, terminal_tipo_snapshot,
+          origem_venda_id, origem_venda_codigo, origem_venda_nome
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'concluida', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `, [
         codigo,
         data_venda,
@@ -2721,7 +2752,10 @@ const executarVenda = async () => {
         chaveFechamentoPdv,
         refsVenda.origemOperacao,
         refsVenda.operadorNomeSnapshot,
-        refsVenda.terminalTipoSnapshot
+        refsVenda.terminalTipoSnapshot,
+        origemSnap.origem_venda_id,
+        origemSnap.origem_venda_codigo,
+        origemSnap.origem_venda_nome
       ]);
       const id = venda.lastID;
 

@@ -145,9 +145,35 @@ function extrairChaveEProtocoloAutorizados(xmlRetorno) {
   };
 }
 
+const UFS_BRASIL = Object.freeze([
+  'AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MT', 'MS',
+  'MG', 'PA', 'PB', 'PR', 'PE', 'PI', 'RJ', 'RN', 'RS', 'RO', 'RR', 'SC',
+  'SP', 'SE', 'TO'
+]);
+
+/**
+ * Normaliza sigla de UF para o leiaute fiscal: trim + uppercase.
+ * Retorna null quando o valor não é uma UF brasileira válida
+ * (não substitui por UF padrão — UF inválida deve bloquear a emissão).
+ */
+function normalizarUfSigla(valor) {
+  const uf = String(valor == null ? '' : valor).trim().toUpperCase();
+  return UFS_BRASIL.includes(uf) ? uf : null;
+}
+
+function erroUfInvalida(valor) {
+  const err = new Error(`UF inválida para emissão fiscal: "${String(valor == null ? '' : valor).trim()}".`);
+  err.code = 'UF_INVALIDA';
+  err.statusCode = 400;
+  return err;
+}
+
 module.exports = {
   onlyDigits,
   padLeft,
+  UFS_BRASIL,
+  normalizarUfSigla,
+  erroUfInvalida,
   round2,
   formatNumber,
   todayYMD,

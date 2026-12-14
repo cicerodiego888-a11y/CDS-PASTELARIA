@@ -63,6 +63,7 @@ describe('Operador — auto vínculo empresas', { concurrency: false }, () => {
         role TEXT,
         nome TEXT,
         perfil TEXT,
+        empresa_abrangencia TEXT DEFAULT 'ESPECIFICAS',
         ativo INTEGER DEFAULT 1
       )`
     );
@@ -105,18 +106,21 @@ describe('Operador — auto vínculo empresas', { concurrency: false }, () => {
     assert.equal(total.length, 2);
   });
 
-  it('auth.js garante vínculo em cadastro, atualização, reativação e login', () => {
+  it('auth.js usa abrangência ESPECÍFICAS/TODAS sem auto-vínculo implícito', () => {
     const src = fs.readFileSync(
       path.join(__dirname, '../../backend/rotas/auth.js'),
       'utf8'
     );
-    assert.match(src, /assegurarVinculosEmpresasAtivas/);
+    // Sprint 01: cadastro/edição sincronizam exatamente as empresas informadas.
+    assert.match(src, /sincronizarEmpresasEspecificas/);
+    assert.match(src, /definirAbrangenciaEmpresa/);
     assert.match(src, /garantirAcessoEmpresarialMinimo/);
     assert.match(src, /finalizarLoginComUsuario/);
-    assert.match(src, /usuarios\/:id\/ativar[\s\S]*assegurarVinculosEmpresasAtivas/);
+    // Rotas de vínculo NÃO podem mais chamar auto-vínculo em massa.
+    assert.doesNotMatch(src, /usuarios\/:id\/ativar[\s\S]{0,800}assegurarVinculosEmpresasAtivas/);
   });
 
-  it('garantirAcessoEmpresarialMinimo cura usuário sem vínculo e respeita quem já tem', async () => {
+  it('garantirAcessoEmpresarialMinimo NÃO sara ESPECÍFICAS vazio; TODAS cobre todas', async () => {
     await run(
       db,
       `INSERT INTO usuarios (id, username, password_hash, role, nome, perfil, ativo)
@@ -126,29 +130,42 @@ describe('Operador — auto vínculo empresas', { concurrency: false }, () => {
       { id: 51, role: 'operador', perfil: 'USUARIO' },
       { db }
     );
-    assert.equal(cura.healed, true);
-    assert.equal(cura.empresas.length, 2);
+    // Regra Sprint 01: ESPECÍFICAS sem seleção = acesso bloqueado, sem implícito.
+    assert.equal(cura.healed, false);
+    assert.equal(cura.empresas.length, 0);
+    const vinculos = await all(db, 'SELECT * FROM usuario_empresas WHERE usuario_id = 51');
+    assert.equal(vinculos.length, 0, 'nenhum vínculo implícito pode ser criado');
 
-    const deNovo = await UsuarioEmpresaService.garantirAcessoEmpresarialMinimo(
+    // TODAS acessa todas as ativas sem precisar de vínculo.
+    await run(db, `UPDATE usuarios SET empresa_abrangencia = 'TODAS' WHERE id = 51`);
+    const todas = await UsuarioEmpresaService.garantirAcessoEmpresarialMinimo(
       { id: 51, role: 'operador', perfil: 'USUARIO' },
       { db }
     );
-    assert.equal(deNovo.healed, false);
-    assert.equal(deNovo.empresas.length, 2);
+    assert.equal(todas.empresas.length, 2);
+    const aindaSemVinculo = await all(db, 'SELECT * FROM usuario_empresas WHERE usuario_id = 51');
+    assert.equal(aindaSemVinculo.length, 0, 'TODAS não exige vínculo linha a linha');
   });
 
-  it('listarEmpresasDisponiveis auto-cura operador sem vínculo', async () => {
+  it('listarEmpresasDisponiveis bloqueia ESPECÍFICAS sem vínculo e libera TODAS', async () => {
     await run(
       db,
       `INSERT INTO usuarios (id, username, password_hash, role, nome, perfil, ativo)
        VALUES (52, 'legado', 'x', 'operador', 'Legado', 'USUARIO', 1)`
     );
-    const lista = await EmpresaService.listarEmpresasDisponiveis({
+    const bloqueado = await EmpresaService.listarEmpresasDisponiveis({
       db,
       user: { id: 52, role: 'operador', perfil: 'USUARIO' }
     });
-    assert.equal(lista.length, 2);
+    assert.equal(bloqueado.length, 0, 'ESPECÍFICAS sem vínculo não recebe acesso implícito');
     const vinculos = await all(db, 'SELECT * FROM usuario_empresas WHERE usuario_id = 52');
-    assert.equal(vinculos.length, 2);
+    assert.equal(vinculos.length, 0);
+
+    await run(db, `UPDATE usuarios SET empresa_abrangencia = 'TODAS' WHERE id = 52`);
+    const liberado = await EmpresaService.listarEmpresasDisponiveis({
+      db,
+      user: { id: 52, role: 'operador', perfil: 'USUARIO' }
+    });
+    assert.equal(liberado.length, 2);
   });
 });

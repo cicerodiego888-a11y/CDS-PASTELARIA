@@ -507,12 +507,17 @@
   border: 1px solid #c8e6d5;
 }
 
-/* —— Health + Timeline —— */
+/* —— Cozinha/Bar + Timeline —— */
 .cc-lower-split {
   display: grid;
   grid-template-columns: 0.9fr 1.1fr;
   gap: var(--cc-gap);
   margin-bottom: 1rem;
+}
+
+.cc-lower-split--cozinha-bar {
+  grid-template-columns: 1.75fr 0.7fr;
+  align-items: start;
 }
 
 .cc-health-grid {
@@ -573,11 +578,256 @@
   background: var(--cc-gray-soft);
 }
 
+.cc-health__badge[data-tone="warn"] {
+  color: var(--cc-yellow);
+  background: var(--cc-yellow-soft);
+}
+
 .cc-health__dot {
   width: 0.45rem;
   height: 0.45rem;
   border-radius: 50%;
   background: currentColor;
+}
+
+.cc-panel--cozinha .cc-cozinha-metricas {
+  margin-top: 0;
+}
+
+.cc-cozinha-metricas {
+  margin-top: 0.65rem;
+  padding: 0.65rem 0.7rem;
+  border: 1px solid var(--cc-border);
+  border-radius: 8px;
+  background: linear-gradient(180deg, #f8fbff 0%, #fff 100%);
+}
+
+.cc-cozinha-chart {
+  margin-top: 0.65rem;
+  padding: 0.55rem 0.65rem 0.35rem;
+  border: 1px solid var(--cc-border);
+  border-radius: 8px;
+  background: #fff;
+}
+
+.cc-cozinha-chart__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.35rem;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--cc-ink, #1f2a37);
+}
+
+.cc-cozinha-chart__head small {
+  font-size: 0.66rem;
+  font-weight: 600;
+  color: var(--cc-gray);
+}
+
+.cc-cozinha-chart__canvas-wrap {
+  position: relative;
+  height: 11.5rem;
+  width: 100%;
+}
+
+.cc-cozinha-chart__vazio {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.78rem;
+  color: var(--cc-gray);
+}
+
+.cc-cozinha-metricas__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.55rem;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--cc-ink, #1f2a37);
+}
+
+.cc-cozinha-metricas__head i {
+  color: var(--cc-blue);
+  margin-right: 0.25rem;
+}
+
+.cc-cozinha-metricas__badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  padding: 0.12rem 0.4rem;
+  border-radius: 999px;
+}
+
+.cc-cozinha-metricas__badge[data-tone="ok"] {
+  color: var(--cc-green);
+  background: var(--cc-green-soft);
+}
+
+.cc-cozinha-metricas__badge[data-tone="warn"] {
+  color: var(--cc-yellow);
+  background: var(--cc-yellow-soft);
+}
+
+.cc-cozinha-metricas__badge[data-tone="muted"] {
+  color: var(--cc-gray);
+  background: var(--cc-gray-soft);
+}
+
+.cc-cozinha-metricas__badge[data-tone="danger"] {
+  color: var(--cc-red);
+  background: var(--cc-red-soft);
+}
+
+.cc-cozinha-metricas__grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.45rem;
+}
+
+.cc-cozinha-kpi {
+  padding: 0.4rem 0.5rem;
+  border-radius: 7px;
+  background: #fff;
+  border: 1px solid var(--cc-border);
+  min-width: 0;
+}
+
+.cc-cozinha-kpi__label {
+  display: block;
+  font-size: 0.66rem;
+  font-weight: 600;
+  color: var(--cc-gray);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.cc-cozinha-kpi strong {
+  display: block;
+  margin-top: 0.1rem;
+  font-size: 0.95rem;
+  font-weight: 800;
+  color: var(--cc-ink, #1f2a37);
+  line-height: 1.15;
+}
+
+.cc-cozinha-kpi small {
+  display: block;
+  margin-top: 0.12rem;
+  font-size: 0.64rem;
+  color: var(--cc-gray);
+}
+
+.cc-cozinha-setores {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+  margin-top: 0.55rem;
+}
+
+.cc-cozinha-setor {
+  border: 1px solid var(--cc-border);
+  border-radius: 8px;
+  background: #fff;
+  padding: 0.5rem 0.55rem;
+  min-width: 0;
+}
+
+.cc-cozinha-setor__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem;
+  margin-bottom: 0.4rem;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.cc-cozinha-setor__head i {
+  margin-right: 0.25rem;
+  color: var(--cc-blue);
+}
+
+.cc-cozinha-setor--bar .cc-cozinha-setor__head i {
+  color: #0f766e;
+}
+
+.cc-cozinha-setor__pill {
+  font-size: 0.62rem;
+  font-weight: 700;
+  padding: 0.1rem 0.35rem;
+  border-radius: 999px;
+  background: var(--cc-gray-soft);
+  color: var(--cc-gray);
+}
+
+.cc-cozinha-setor__pill[data-tone="warn"] {
+  background: var(--cc-yellow-soft);
+  color: var(--cc-yellow);
+}
+
+.cc-cozinha-setor__pill[data-tone="ok"] {
+  background: var(--cc-green-soft);
+  color: var(--cc-green);
+}
+
+.cc-cozinha-setor__nums {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.3rem;
+}
+
+.cc-cozinha-setor__nums > div {
+  text-align: center;
+  padding: 0.25rem 0.15rem;
+  border-radius: 6px;
+  background: #f8fafc;
+  border: 1px solid #eef2f6;
+}
+
+.cc-cozinha-setor__nums span {
+  display: block;
+  font-size: 0.58rem;
+  font-weight: 700;
+  color: var(--cc-gray);
+  text-transform: uppercase;
+}
+
+.cc-cozinha-setor__nums strong {
+  display: block;
+  margin-top: 0.05rem;
+  font-size: 1rem;
+  font-weight: 800;
+  line-height: 1.1;
+  color: var(--cc-ink, #1f2a37);
+}
+
+.cc-panel--timeline {
+  min-width: 0;
+}
+
+@media (max-width: 991.98px) {
+  .cc-lower-split--cozinha-bar {
+    grid-template-columns: 1fr;
+  }
+
+  .cc-cozinha-setores {
+    grid-template-columns: 1fr;
+  }
 }
 
 /* —— Timeline —— */

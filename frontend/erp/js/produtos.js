@@ -2744,6 +2744,38 @@ function showProdutoModal(produto = null, opcoes = {}) {
                                     </div>
                                 </div>
 
+                                <div class="cds-prod-cadastro__card" data-campo-setor-destino-kds>
+                                    <div class="cds-prod-cadastro__card-header">
+                                        <span class="cds-prod-cadastro__card-icon" aria-hidden="true">🍳</span>
+                                        <h6 class="cds-prod-cadastro__card-title">Destino no KDS (BAR / COZINHA)</h6>
+                                    </div>
+                                    <div class="cds-prod-cadastro__card-body">
+                                        <div class="row g-3">
+                                            <div class="col-md-6">
+                                                <label for="setor_destino" class="form-label fw-semibold">Para onde este item vai?</label>
+                                                <select class="form-control form-select" id="setor_destino">
+                                                    ${(() => {
+                                                        const setorAtual = String(
+                                                            (isEdit && produto && produto.setor_destino) || 'NENHUM'
+                                                        ).trim().toUpperCase();
+                                                        const opcoes = [
+                                                            { v: 'COZINHA', l: 'COZINHA — aparece no painel da cozinha' },
+                                                            { v: 'BAR', l: 'BAR — aparece no painel do bar' },
+                                                            { v: 'NENHUM', l: 'NENHUM — não envia ao KDS' }
+                                                        ];
+                                                        return opcoes.map((op) => (
+                                                            `<option value="${op.v}" ${setorAtual === op.v ? 'selected' : ''}>${op.l}</option>`
+                                                        )).join('');
+                                                    })()}
+                                                </select>
+                                                <small class="text-muted d-block mt-1">
+                                                    Vale para produto e insumo. O valor fica gravado no pedido no momento do envio à cozinha.
+                                                </small>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+
                                 <div class="cds-prod-cadastro__card">
                                     <div class="cds-prod-cadastro__card-header">
                                         <span class="cds-prod-cadastro__card-icon" aria-hidden="true">📁</span>
@@ -5131,6 +5163,10 @@ async function saveProduto() {
         imagem_principal: ($('#produtoModal').data('produtoImagemPath') || null),
         unidade: ($('#unidade').val() || '').trim(),
         tipo_operacional: ($('#tipo_operacional').val() || 'COMERCIAL').trim(),
+        setor_destino: (() => {
+            const setor = String($('#setor_destino').val() || 'NENHUM').trim().toUpperCase();
+            return (setor === 'COZINHA' || setor === 'BAR' || setor === 'NENHUM') ? setor : 'NENHUM';
+        })(),
         permite_personalizacao_ingredientes: personalizacaoAtiva ? 1 : 0,
         utiliza_ficha_tecnica: utilizaFichaTecnica ? 1 : 0,
         preco_compra: parseFloat($('#preco_compra').val()) || 0,

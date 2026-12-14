@@ -94,6 +94,7 @@
       }
       $('mi-modulos').hidden = false;
       atualizarAcessoContagem();
+      atualizarAcessoModulos();
     } catch (erro) {
       if (erro && erro.status === 401 && root.location) {
         root.location.replace('/login?next=/mobile/');
@@ -118,10 +119,38 @@
     link.hidden = !podeAjustarEstoqueLocal();
   }
 
+  function atualizarAcessoModulos() {
+    const moduloPedido = document.getElementById('mi-modulos')?.querySelector('a[href="/mobile-pedido/"]');
+    const moduloMesas = document.getElementById('mi-modulos')?.querySelector('a[href="/mobile-mesas/"]');
+    const moduloPdv = document.getElementById('mi-modulos')?.querySelector('a[href="/mobile-pdv/"]');
+    if (typeof root.temPermissaoIndividual === 'function') {
+      if (moduloPedido) {
+        moduloPedido.hidden = !(
+          root.temPermissaoIndividual('pedidos_visualizar')
+          || root.temPermissaoIndividual('pedidos_criar')
+          || root.temPermissaoIndividual('pedidos_editar')
+          || root.temPermissaoIndividual('pedidos_cancelar')
+          || root.temPermissaoIndividual('pedidos_enviar_cozinha')
+        );
+      }
+      if (moduloMesas) {
+        moduloMesas.hidden = !(
+          root.temPermissaoIndividual('mesas_acessar')
+          || root.temPermissaoIndividual('mesas_abrir_atendimento')
+          || root.temPermissaoIndividual('mesas_encerrar_atendimento')
+          || root.temPermissaoIndividual('mesas_transferir_atendimento')
+          || root.temPermissaoIndividual('mesas_administrar')
+        );
+      }
+      if (moduloPdv) moduloPdv.hidden = !root.temPermissaoIndividual('pdv');
+    }
+  }
+
   function sair() {
     try {
       root.localStorage.removeItem('token');
       root.localStorage.removeItem('user');
+      root.document.cookie = 'cds_token=; Path=/; SameSite=Lax; Max-Age=0';
     } catch (_erro) { /* armazenamento indisponível */ }
     if (root.location) root.location.replace('/login?next=/mobile/');
   }
@@ -129,9 +158,26 @@
   async function iniciar() {
     if (!root.document || !$('mi-app')) return;
     if (!exigirSessao()) return;
+    const modulo = $('mi-modulos');
+    if (modulo) modulo.hidden = true;
+    if (typeof root.carregarSessaoVerificada === 'function') {
+      const usuarioVerificado = await root.carregarSessaoVerificada();
+      if (!usuarioVerificado) {
+        if (root.location) root.location.replace('/login?next=/mobile/');
+        return;
+      }
+    } else {
+      mostrarAlerta('Não foi possível verificar a sessão.');
+      if (root.location) root.location.replace('/login?next=/mobile/');
+      return;
+    }
     pintarIdentidade();
     pintarOperacao();
     atualizarAcessoContagem();
+    atualizarAcessoModulos();
+    if (root.MobileGarcomProntos && typeof root.MobileGarcomProntos.iniciar === 'function') {
+      root.MobileGarcomProntos.iniciar();
+    }
     const sairBtn = $('mi-sair');
     if (sairBtn) sairBtn.addEventListener('click', sair);
     await consultarLicenca();

@@ -1,7 +1,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const Module = require('node:module');
 const path = require('node:path');
+const express = require('express');
+const jwt = require('jsonwebtoken');
+const sqlite3 = require('sqlite3').verbose();
 
 const RAIZ = path.join(__dirname, '../..');
 const ler = (rel) => fs.readFileSync(path.join(RAIZ, rel), 'utf8');
@@ -9,6 +13,15 @@ const ler = (rel) => fs.readFileSync(path.join(RAIZ, rel), 'utf8');
 require('../../frontend/erp/js/mesas-painel.js');
 require('../../frontend/erp/js/mesas-conferencia.js');
 const MobileMesas = require('../../frontend/mobile-mesas/mobile-mesas.js');
+
+const permissoesOperacionais = new Set([
+  'pedidos_criar',
+  'pedidos_editar',
+  'pedidos_enviar_cozinha',
+  'mesas_abrir_atendimento',
+  'mesas_transferir_atendimento'
+]);
+globalThis.temPermissaoIndividual = (permissao) => permissoesOperacionais.has(permissao);
 
 const itens = [
   { id: 1, numero: 1, ativo: true, situacao: 'LIVRE', atendimento: null },
@@ -24,7 +37,9 @@ test('MESAS-06 acesso pelo menu e rota mobile', () => {
 });
 
 test('MESAS-06 lista: cartões com número, estado e área de toque', () => {
+  permissoesOperacionais.add('mesas_acessar');
   const html = MobileMesas.htmlLista({ itens, aviso: '', sucesso: '' }, {});
+  permissoesOperacionais.delete('mesas_acessar');
   assert.equal((html.match(/data-acao="abrir-mesa"/g) || []).length, 3);
   assert.match(html, /Livre/);
   assert.match(html, /Ocupada/);
@@ -33,11 +48,37 @@ test('MESAS-06 lista: cartões com número, estado e área de toque', () => {
 });
 
 test('MESAS-06 lista vazia aguarda conexão em vez de afirmar ausência de mesas', () => {
+  permissoesOperacionais.add('mesas_acessar');
   const html = MobileMesas.htmlLista({ itens: [] }, { rede: true });
+  permissoesOperacionais.delete('mesas_acessar');
   assert.match(html, /Aguardando a conexão/);
 });
 
+test('R5 Mobile sem mesas_acessar apresenta apenas os fluxos autorizados', () => {
+  const estado = {
+    aviso: '',
+    sucesso: '',
+    mesasAbertura: [{ id: 21, numero: 4 }],
+    numeroPedido: '',
+    numeroOrigem: '',
+    destinoId: '',
+    transferencia: null,
+    numeroEncerramento: '',
+    encerramento: null
+  };
+  const abrir = MobileMesas.htmlOperacoesRestritas(estado, { abrir: true });
+  assert.match(abrir, /Mesa 04/);
+  assert.match(abrir, /data-acao="operacional-abrir"/);
+  assert.doesNotMatch(abrir, /mm-contadores|Ocupada|FECHAMENTO|Transferir atendimento|Lançar pedido/);
+
+  const pedido = MobileMesas.htmlOperacoesRestritas(estado, { pedido: true });
+  assert.match(pedido, /Lançar pedido/);
+  assert.doesNotMatch(pedido, /data-acao="operacional-abrir"|mm-contadores|Ocupada/);
+  assert.match(ler('frontend/mobile-mesas/mobile-mesas.js'), /if \(!temPermissaoMobile\('mesas_acessar'\)\)\s*\{\s*return iniciarOperacoesRestritas/);
+});
+
 test('MESAS-06 detalhe: livre abre atendimento; ocupada lança e consulta; fechamento é leitura', () => {
+  assert.equal(permissoesOperacionais.has('mesas_acessar'), false);
   const livre = MobileMesas.htmlDetalhe({ itens, mesaSelecionadaId: 1, detalhe: null, pedidos: [] }, {});
   assert.match(livre, /data-acao="abrir"/);
   assert.doesNotMatch(livre, /data-acao="lancar"/);
@@ -59,6 +100,23 @@ test('MESAS-06 detalhe: livre abre atendimento; ocupada lança e consulta; fecha
   assert.match(fech, /somente leitura/);
 });
 
+test('MESAS-06 detalhe esconde cada operação que não está autorizada', () => {
+  permissoesOperacionais.delete('mesas_abrir_atendimento');
+  const livre = MobileMesas.htmlDetalhe({ itens, mesaSelecionadaId: 1, detalhe: null, pedidos: [] }, {});
+  assert.doesNotMatch(livre, /data-acao="abrir"/);
+  permissoesOperacionais.add('mesas_abrir_atendimento');
+  permissoesOperacionais.delete('pedidos_criar');
+  permissoesOperacionais.delete('mesas_transferir_atendimento');
+  const ocupada = MobileMesas.htmlDetalhe({
+    itens, mesaSelecionadaId: 2, detalhe: { situacao: 'OCUPADA', numero: 2, atendimento: itens[1].atendimento },
+    pedidos: []
+  }, {});
+  assert.doesNotMatch(ocupada, /data-acao="lancar"/);
+  assert.doesNotMatch(ocupada, /data-acao="transferir"/);
+  permissoesOperacionais.add('pedidos_criar');
+  permissoesOperacionais.add('mesas_transferir_atendimento');
+});
+
 test('MESAS-06 rede: falha não confirma a operação e se recupera sozinha', async () => {
   const mudancas = [];
   let falha = true;
@@ -74,7 +132,7 @@ test('MESAS-06 rede: falha não confirma a operação e se recupera sozinha', as
   assert.equal(rede.estado.offline, true);
   assert.match(MobileMesas.MSG_REDE, /não foi confirmada/);
   falha = false;
-  await rede.requisitar('GET', '/mesas/situacao');
+  await rede.requisitar('GET', '/mesas/operacoes/abertura');
   assert.equal(rede.estado.offline, false);
   assert.deepEqual(mudancas, [true, false]);
 });
@@ -103,7 +161,7 @@ test('MESAS-06 sessão inválida: 401 e 403 SESSAO_INVALIDA levam ao login; outr
     fetch: async () => ({ ok: false, status: 403, json: async () => ({ error: 'Token inválido ou expirado', code: 'SESSAO_INVALIDA' }) })
   };
   const rede = MobileMesas.criarRede(global);
-  await assert.rejects(rede.requisitar('GET', '/mesas/situacao'), (e) => e.autenticacao === true);
+  await assert.rejects(rede.requisitar('GET', '/mesas/operacoes/abertura'), (e) => e.autenticacao === true);
 });
 
 test('MESAS-06 atualização da tela: o estado vem da URL, sem criar atendimento ou pedido', () => {
@@ -144,4 +202,179 @@ test('MESAS-06 o shell reutiliza o controlador e a conferência do desktop sem d
   const css = ler('frontend/mobile-mesas/mobile-mesas.css');
   assert.match(css, /safe-area-inset/);
   assert.match(css, /overflow-x:\s*hidden/);
+});
+
+test('R5 APIs de consulta exigem acesso ou devolvem somente dados da operação', async () => {
+  const raiz = path.resolve(__dirname, '../..');
+  const databasePath = path.join(raiz, 'backend/database.js');
+  const authPath = path.join(raiz, 'backend/middleware/auth.js');
+  const mesasPath = path.join(raiz, 'backend/rotas/mesas.js');
+  const licencaPath = path.join(raiz, 'backend/middleware/validarRecursoImplantacao.js');
+  const empresaContextoPath = path.join(raiz, 'backend/services/fiscalNaoFiscal/empresaContexto.js');
+  const servicePaths = [
+    databasePath,
+    authPath,
+    mesasPath,
+    licencaPath,
+    empresaContextoPath,
+    path.join(raiz, 'backend/services/pedido/MesaService.js'),
+    path.join(raiz, 'backend/services/pedido/MesaAtendimentoService.js'),
+    path.join(raiz, 'backend/services/pedido/PedidoPreparacaoService.js')
+  ];
+  const cacheAnterior = new Map(servicePaths.map((arquivo) => [arquivo, require.cache[arquivo]]));
+  const segredoAnterior = process.env.JWT_SECRET;
+  const db = new sqlite3.Database(':memory:');
+  const dbModule = new Module(databasePath);
+  let falharPermissoes = false;
+  let server;
+  const run = (sql, params = []) => new Promise((resolve, reject) => {
+    db.run(sql, params, function callback(err) {
+      if (err) reject(err);
+      else resolve(this);
+    });
+  });
+  const originalAll = db.all.bind(db);
+  db.all = function all(sql, params, callback) {
+    if (falharPermissoes && /usuario_permissoes/.test(sql)) {
+      callback(new Error('falha simulada ao consultar permissões'));
+      return this;
+    }
+    return originalAll(sql, params, callback);
+  };
+  const originalLoad = Module._load;
+  process.env.JWT_SECRET = 'mobile-mesas-r5-api-test-secret';
+  dbModule.filename = databasePath;
+  dbModule.loaded = true;
+  dbModule.exports = db;
+  require.cache[databasePath] = dbModule;
+
+  try {
+    await require('../../backend/utils/mesasSchema').garantirSchemaMesas(db);
+    await run('CREATE TABLE clientes (id INTEGER PRIMARY KEY, nome TEXT)');
+    await run(`CREATE TABLE usuario_permissoes (
+      usuario_id INTEGER NOT NULL,
+      permissao TEXT NOT NULL,
+      permitido INTEGER NOT NULL DEFAULT 1
+    )`);
+    const auth = require('../../backend/middleware/auth');
+    Module._load = function load(request, parent, isMain) {
+      let resolvido;
+      try { resolvido = Module._resolveFilename(request, parent, isMain); } catch (_err) {}
+      if (resolvido === licencaPath) {
+        return { exigirRecurso: () => (_req, _res, next) => next() };
+      }
+      if (resolvido === empresaContextoPath) {
+        return {
+          criarMiddlewareContextoEmpresa: () => (req, res, next) => {
+            auth.verificarToken(req, res, () => {
+              const empresaId = Number(req.get('X-Empresa-Id'));
+              if (!empresaId || empresaId !== 1) {
+                return res.status(403).json({ error: 'Empresa não autorizada.' });
+              }
+              req.empresaId = empresaId;
+              next();
+            });
+          }
+        };
+      }
+      return originalLoad.apply(this, arguments);
+    };
+    const router = require('../../backend/rotas/mesas');
+    Module._load = originalLoad;
+
+    const MesaService = require('../../backend/services/pedido/MesaService');
+    const Atendimento = require('../../backend/services/pedido/MesaAtendimentoService');
+    const mesaLivre = await MesaService.criar(1, { numero: 1 });
+    const mesaOcupada = await MesaService.criar(1, { numero: 2 });
+    const mesaInativa = await MesaService.criar(1, { numero: 3 });
+    await MesaService.atualizar(1, mesaInativa.mesa.id, { ativo: false });
+    const mesaOutraEmpresa = await MesaService.criar(2, { numero: 1 });
+    await Atendimento.abrir(1, mesaOcupada.mesa.id, { operadorId: 20 });
+
+    const app = express();
+    app.use(express.json());
+    app.use('/api/mesas', router);
+    server = await new Promise((resolve) => {
+      const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
+    });
+    const requisitar = async (usuarioId, permissoes, rota, empresaId = 1) => {
+      await run('DELETE FROM usuario_permissoes WHERE usuario_id = ?', [usuarioId]);
+      for (const permissao of permissoes) {
+        await run('INSERT INTO usuario_permissoes (usuario_id, permissao, permitido) VALUES (?, ?, 1)', [usuarioId, permissao]);
+      }
+      const accessToken = jwt.sign(
+        { id: usuarioId, role: 'operador', perfil: 'USUARIO' },
+        process.env.JWT_SECRET
+      );
+      const response = await fetch(`http://127.0.0.1:${server.address().port}/api/mesas${rota}`, {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'X-Empresa-Id': String(empresaId)
+        }
+      });
+      return { status: response.status, data: await response.json() };
+    };
+
+    assert.equal((await requisitar(10, ['mesas_abrir_atendimento'], '/situacao')).status, 403);
+    assert.equal((await requisitar(11, ['pedidos_criar'], '/situacao')).status, 403);
+    assert.equal((await requisitar(15, ['mesas_administrar'], '/situacao')).status, 403);
+    assert.equal((await requisitar(11, ['pedidos_criar'], '/')).status, 403);
+    const geral = await requisitar(12, ['mesas_acessar'], '/situacao');
+    assert.equal(geral.status, 200);
+    assert.equal(geral.data.itens.length, 3);
+    assert.equal(geral.data.itens.some((mesa) => mesa.id === mesaOutraEmpresa.mesa.id), false);
+    assert.equal((await requisitar(12, ['mesas_acessar'], '/')).status, 200);
+    assert.equal((await requisitar(12, ['mesas_acessar'], `/${mesaOcupada.mesa.id}/atendimento`)).status, 200);
+
+    const aberturas = await requisitar(10, ['mesas_abrir_atendimento'], '/operacoes/abertura');
+    assert.equal(aberturas.status, 200);
+    assert.deepEqual(aberturas.data.itens, [{ id: mesaLivre.mesa.id, numero: 1 }]);
+    assert.deepEqual(Object.keys(aberturas.data.itens[0]).sort(), ['id', 'numero']);
+    assert.equal((await requisitar(11, ['pedidos_criar'], '/operacoes/abertura')).status, 403);
+
+    const destinos = await requisitar(
+      13,
+      ['mesas_transferir_atendimento'],
+      '/operacoes/transferencia/destinos?numero=2'
+    );
+    assert.equal(destinos.status, 200);
+    assert.deepEqual(destinos.data.mesa_origem, { id: mesaOcupada.mesa.id, numero: 2 });
+    assert.deepEqual(destinos.data.destinos, [{ id: mesaLivre.mesa.id, numero: 1 }]);
+    assert.equal((await requisitar(10, ['mesas_abrir_atendimento'], '/operacoes/transferencia/destinos?numero=2')).status, 403);
+    assert.equal((await requisitar(13, ['mesas_transferir_atendimento'], '/operacoes/transferencia/destinos?numero=1', 2)).status, 403);
+
+    const pedido = await requisitar(11, ['pedidos_criar'], '/operacoes/pedido?numero=2');
+    assert.equal(pedido.status, 200);
+    assert.deepEqual(pedido.data, {
+      success: true,
+      id: mesaOcupada.mesa.id,
+      numero: 2,
+      situacao: 'OCUPADA',
+      atendimento: { id: pedido.data.atendimento.id, estado: 'OCUPADA' }
+    });
+    assert.equal(Object.keys(pedido.data).includes('empresa_id'), false);
+    assert.equal((await requisitar(10, ['mesas_abrir_atendimento'], '/operacoes/pedido?numero=2')).status, 403);
+
+    const encerramento = await requisitar(14, ['mesas_encerrar_atendimento'], '/operacoes/encerramento?numero=2');
+    assert.equal(encerramento.status, 200);
+    assert.deepEqual(Object.keys(encerramento.data).sort(), ['atendimento', 'ativo', 'id', 'numero', 'situacao', 'success']);
+    assert.deepEqual(Object.keys(encerramento.data.atendimento).sort(), ['estado', 'id']);
+    assert.equal((await requisitar(10, ['mesas_abrir_atendimento'], '/operacoes/encerramento?numero=2')).status, 403);
+
+    assert.equal((await requisitar(10, ['mesas_abrir_atendimento'], `/${mesaOcupada.mesa.id}/atendimento`)).status, 403);
+    assert.equal((await requisitar(10, ['mesas_abrir_atendimento'], `/${mesaOcupada.mesa.id}/atendimento/pedidos`)).status, 403);
+    assert.equal((await requisitar(11, ['pedidos_criar'], `/${mesaOcupada.mesa.id}/atendimento/pedidos`)).status, 403);
+    falharPermissoes = true;
+    assert.equal((await requisitar(10, ['mesas_abrir_atendimento'], '/situacao')).status, 500);
+  } finally {
+    Module._load = originalLoad;
+    for (const arquivo of servicePaths) {
+      if (cacheAnterior.get(arquivo)) require.cache[arquivo] = cacheAnterior.get(arquivo);
+      else delete require.cache[arquivo];
+    }
+    if (segredoAnterior == null) delete process.env.JWT_SECRET;
+    else process.env.JWT_SECRET = segredoAnterior;
+    if (server) await new Promise((resolve) => server.close(resolve));
+    await new Promise((resolve) => db.close(resolve));
+  }
 });

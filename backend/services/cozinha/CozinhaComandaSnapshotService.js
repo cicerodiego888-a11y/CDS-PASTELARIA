@@ -30,19 +30,24 @@ async function registrar(db, { empresaId, unidadeId, pedidoId, rodadaId, chave }
     SELECT r.id AS rodada_id, r.numero_rodada, r.enviada_em, r.operador_envio_id,
            r.mesa_id, m.numero AS mesa_numero, p.codigo AS pedido_codigo,
            p.observacao AS observacao_geral,
-           COALESCE(NULLIF(u.nome, ''), u.username) AS garcom
+           COALESCE(NULLIF(u.nome, ''), u.username) AS garcom,
+           COALESCE(NULLIF(TRIM(e.nome_fantasia), ''), NULLIF(TRIM(e.razao_social), '')) AS estabelecimento_nome
     FROM cozinha_rodadas r
     JOIN mesas m ON m.id = r.mesa_id AND m.empresa_id = r.empresa_id
     JOIN pedidos p ON p.id = ? AND p.empresa_id = r.empresa_id
+    JOIN empresas e ON e.id = r.empresa_id
     LEFT JOIN usuarios u ON u.id = r.operador_envio_id
     WHERE r.id = ? AND r.empresa_id = ? AND r.unidade_id = ?
   `, [pedidoId, rodadaId, empresaId, unidadeId]);
   if (!cabecalho) throw erro('Dados da rodada indisponíveis para o snapshot.', 409, 'SNAPSHOT_RODADA_INVALIDA');
   const colunasPedido = await all(db, 'PRAGMA table_info(pedidos_itens)');
   const temPersonalizacao = colunasPedido.some((coluna) => coluna.name === 'personalizacao_ingredientes_snapshot');
+  const colsItens = await all(db, 'PRAGMA table_info(cozinha_itens)');
+  const temSetorDestino = (colsItens || []).some((c) => String(c.name) === 'setor_destino');
   const itens = await all(db, `
     SELECT i.id, i.pedido_item_id, i.produto_id, i.produto_nome_snapshot AS nome,
            i.qty_solicitada_millis, i.observacoes_snapshot AS observacao, i.tipo_item,
+           ${temSetorDestino ? 'i.setor_destino' : 'NULL AS setor_destino'},
            ${temPersonalizacao ? 'pi.personalizacao_ingredientes_snapshot' : '0'} AS personalizacao_registrada,
            c.id AS comanda_id, c.numero_comanda
     FROM cozinha_itens i
@@ -97,7 +102,17 @@ async function obter(db, empresaId, unidadeId, snapshotId) {
       AND s.disponibilidade = 'DISPONIVEL'
   `, [snapshotId, empresaId, unidadeId]);
   if (!row) throw erro('Comanda indisponível para esta empresa e unidade.', 404, 'SNAPSHOT_NAO_DISPONIVEL');
-  return { id: row.id, conteudo: JSON.parse(row.conteudo_json) };
+  const conteudo = JSON.parse(row.conteudo_json);
+  if (!conteudo.estabelecimento_nome) {
+    const empresa = await get(db, `
+      SELECT COALESCE(NULLIF(TRIM(nome_fantasia), ''), NULLIF(TRIM(razao_social), '')) AS estabelecimento_nome
+      FROM empresas WHERE id = ?
+    `, [empresaId]);
+    if (empresa && empresa.estabelecimento_nome) {
+      conteudo.estabelecimento_nome = empresa.estabelecimento_nome;
+    }
+  }
+  return { id: row.id, conteudo };
 }
 
 module.exports = { registrar, obter, get, run, erro };

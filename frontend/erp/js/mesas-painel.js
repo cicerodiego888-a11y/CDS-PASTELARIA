@@ -116,6 +116,27 @@
     return 'Não enviado';
   }
 
+  function pedidoComercialAberto(pedido) {
+    const status = String(pedido && pedido.status || '').toUpperCase();
+    return ['PEDIDO', 'ABERTO', 'EM_SEPARACAO'].includes(status);
+  }
+
+  function preparacaoJaEntregue(pedido) {
+    const prep = (pedido && pedido.preparacao) || {};
+    const estado = prep.estado || (prep.classificacao === 'CONCLUIDO' ? 'CONCLUIDO' : 'NAO_ENVIADO');
+    if (estado === 'CONCLUIDO') return true;
+    const retirada = String((pedido && pedido.retirada_estado) || '').toUpperCase();
+    return retirada === 'RETIRADA';
+  }
+
+  function pedidoAguardandoPagamento(pedido) {
+    return pedidoComercialAberto(pedido) && preparacaoJaEntregue(pedido);
+  }
+
+  function atendimentoAguardandoPagamento(pedidos) {
+    return (pedidos || []).some(pedidoAguardandoPagamento);
+  }
+
   function filtrarEmpresa(itens, empresaId) {
     return (itens || []).filter((item) => {
       if (empresaId == null || item.empresa_id == null) return true;
@@ -184,9 +205,19 @@
       const geracao = estado.geracao;
       const mesaId = estado.mesaSelecionadaId;
       try {
-        const data = await fetchJson('GET', '/mesas/situacao');
+        // PDV MULTIEMPRESA — escopo=estabelecimento mantém as mesas físicas
+        // visíveis ao trocar a empresa; os atendimentos continuam isolados
+        // por empresa no backend (cada item traz empresa_id/empresa_contexto).
+        const data = await fetchJson('GET', '/mesas/situacao?escopo=estabelecimento');
         if (!estado.ativo || ticket !== seq) return { obsoleta: true };
-        estado.itens = filtrarEmpresa(data && data.itens, estado.empresaId);
+        const itens = data && Array.isArray(data.itens) ? data.itens : [];
+        estado.escopoEstabelecimento = data && data.escopo === 'estabelecimento';
+        estado.empresaContextoId = data && data.empresa_contexto_id != null
+          ? Number(data.empresa_contexto_id)
+          : estado.empresaId;
+        estado.itens = estado.escopoEstabelecimento
+          ? itens
+          : filtrarEmpresa(itens, estado.empresaId);
         if (mesaId != null && geracao === estado.geracao) {
           await carregarDetalhe(mesaId, geracao);
         }
@@ -201,6 +232,14 @@
     }
 
     async function carregarDetalhe(mesaId, geracao) {
+      const mesaSel = (estado.itens || []).find((item) => Number(item.id) === Number(mesaId));
+      if (estado.escopoEstabelecimento === true
+        && mesaSel && mesaSel.empresa_contexto === false) {
+        // Mesa de outra empresa: detalhe/atendimento não são consultados fora do contexto.
+        estado.detalhe = { situacao: mesaSel.situacao, numero: mesaSel.numero, atendimento: mesaSel.atendimento || null };
+        estado.pedidos = [];
+        return { ok: true, outraEmpresa: true };
+      }
       const detalhe = await fetchJson('GET', `/mesas/${mesaId}/atendimento`);
       if (!estado.ativo || geracao !== estado.geracao || Number(estado.mesaSelecionadaId) !== Number(mesaId)) {
         return { obsoleta: true };
@@ -294,9 +333,30 @@
       });
     }
 
+    function mesaDaEmpresaContexto(mesa) {
+      if (!mesa) return false;
+      // Fora do escopo estabelecimento (ou resposta antiga) segue o filtro legado.
+      if (estado.escopoEstabelecimento !== true) return true;
+      if (mesa.empresa_contexto === false) return false;
+      const ctx = estado.empresaContextoId != null ? Number(estado.empresaContextoId) : estado.empresaId;
+      if (mesa.empresa_id == null || ctx == null) return true;
+      return Number(mesa.empresa_id) === Number(ctx);
+    }
+
+    function avisoEmpresaOutra(mesa) {
+      const rotulo = (mesa && mesa.empresa_rotulo) || `Empresa #${mesa && mesa.empresa_id}`;
+      return `Esta mesa pertence a ${rotulo}. Troque o contexto da empresa para operar o atendimento.`;
+    }
+
     async function abrirAtendimento() {
       const mesa = mesaAtual();
       if (!mesa || mesa.situacao !== 'LIVRE' || mesa.ativo === false) return { ok: false };
+      if (estado.escopoEstabelecimento === true && !mesaDaEmpresaContexto(mesa)) {
+        estado.aviso = avisoEmpresaOutra(mesa);
+        estado.sucesso = '';
+        if (deps.aoMudar && estado.ativo) deps.aoMudar();
+        return { ok: false, codigo: 'MESA_DE_OUTRA_EMPRESA' };
+      }
       if (operacao) return { ok: false, ignorada: true };
       if (estado.clienteNome.trim() && !estado.clienteId && !deps.permitirClienteNomeLivre) {
         estado.aviso = 'Selecione um cliente cadastrado na lista ou limpe o campo antes de abrir o atendimento.';
@@ -321,6 +381,12 @@
     function lancarPedido() {
       const mesa = mesaAtual();
       if (!mesa || mesa.ativo === false) return { ok: false };
+      if (estado.escopoEstabelecimento === true && !mesaDaEmpresaContexto(mesa)) {
+        estado.aviso = avisoEmpresaOutra(mesa);
+        estado.sucesso = '';
+        if (deps.aoMudar && estado.ativo) deps.aoMudar();
+        return { ok: false, codigo: 'MESA_DE_OUTRA_EMPRESA' };
+      }
       if (mesa.situacao === 'FECHAMENTO') {
         estado.aviso = 'O atendimento está em fechamento e não recebe pedido novo.';
         estado.sucesso = '';
@@ -336,6 +402,12 @@
     function verTodosPedidos() {
       const mesa = mesaAtual();
       if (!mesa || !['OCUPADA', 'FECHAMENTO'].includes(mesa.situacao)) return { ok: false };
+      if (estado.escopoEstabelecimento === true && !mesaDaEmpresaContexto(mesa)) {
+        estado.aviso = avisoEmpresaOutra(mesa);
+        estado.sucesso = '';
+        if (deps.aoMudar && estado.ativo) deps.aoMudar();
+        return { ok: false, codigo: 'MESA_DE_OUTRA_EMPRESA' };
+      }
       const atendimento = (estado.detalhe && estado.detalhe.atendimento) || mesa.atendimento || null;
       if (!atendimento || typeof deps.aoIrParaPedidos !== 'function') return { ok: false };
       deps.aoIrParaPedidos({
@@ -353,6 +425,12 @@
       const mesa = mesaAtual();
       const pedido = (estado.pedidos || []).find((item) => Number(item.id) === id);
       if (!mesa || !['OCUPADA', 'FECHAMENTO'].includes(mesa.situacao)) return { ok: false };
+      if (estado.escopoEstabelecimento === true && !mesaDaEmpresaContexto(mesa)) {
+        estado.aviso = avisoEmpresaOutra(mesa);
+        estado.sucesso = '';
+        if (deps.aoMudar && estado.ativo) deps.aoMudar();
+        return { ok: false, codigo: 'MESA_DE_OUTRA_EMPRESA' };
+      }
       if (!pedido || !podeGerarVendaPdv(pedido)) return { ok: false, codigo: 'PEDIDO_INELIGIVEL_PDV' };
       if (operacao) return { ok: false, ignorada: true };
       const confirmar = typeof deps.confirmar === 'function' ? deps.confirmar : () => true;
@@ -394,10 +472,22 @@
 
     async function transferir() {
       const mesa = mesaAtual();
+      if (estado.escopoEstabelecimento === true && !mesaDaEmpresaContexto(mesa)) {
+        estado.aviso = avisoEmpresaOutra(mesa);
+        estado.sucesso = '';
+        if (deps.aoMudar && estado.ativo) deps.aoMudar();
+        return { ok: false, codigo: 'MESA_DE_OUTRA_EMPRESA' };
+      }
       const destino = estado.itens.find((item) => String(item.id) === String(estado.destinoId));
       if (!mesa || mesa.situacao !== 'OCUPADA' || !destino || destino.situacao !== 'LIVRE') {
         estado.aviso = 'Selecione uma mesa livre da empresa para transferir.';
         return { ok: false };
+      }
+      if (estado.escopoEstabelecimento === true && !mesaDaEmpresaContexto(destino)) {
+        estado.aviso = avisoEmpresaOutra(destino);
+        estado.sucesso = '';
+        if (deps.aoMudar && estado.ativo) deps.aoMudar();
+        return { ok: false, codigo: 'MESA_DE_OUTRA_EMPRESA' };
       }
       const resultado = await executar(
         'POST',
@@ -415,6 +505,12 @@
     async function liberarAtendimento() {
       const mesa = mesaAtual();
       if (!mesa || mesa.situacao !== 'OCUPADA') return { ok: false };
+      if (estado.escopoEstabelecimento === true && !mesaDaEmpresaContexto(mesa)) {
+        estado.aviso = avisoEmpresaOutra(mesa);
+        estado.sucesso = '';
+        if (deps.aoMudar && estado.ativo) deps.aoMudar();
+        return { ok: false, codigo: 'MESA_DE_OUTRA_EMPRESA' };
+      }
       if ((estado.pedidos || []).length > 0) {
         estado.aviso = 'Há pedido vinculado a este atendimento. Conclua ou cancele antes de liberar a mesa.';
         estado.sucesso = '';
@@ -554,14 +650,22 @@
   }
 
   function htmlPainel(estado, instante) {
+    const podeConsultarMesas = typeof window.temPermissaoIndividual !== 'function'
+      || window.temPermissaoIndividual('mesas_acessar');
     const totais = contadores(estado.itens);
     const cards = estado.itens.map((item) => {
       const ocupada = item.situacao === 'OCUPADA' && item.atendimento;
+      const outraEmpresa = estado.escopoEstabelecimento === true
+        && item.empresa_contexto === false;
+      const seloEmpresa = outraEmpresa
+        ? `<small class="mesas-card__empresa">${escapar(item.empresa_rotulo || `Empresa #${item.empresa_id}`)}</small>`
+        : '';
       return `
         <button type="button" class="mesas-card ${classeSituacao(item.situacao)}${item.ativo === false ? ' mesas-card--inativa' : ''}" data-mesa-id="${escapar(item.id)}">
           <span class="mesas-card__numero">${numeroMesa(item.numero)}</span>
           <span class="mesas-card__estado">${escapar(item.situacao || 'LIVRE')}</span>
           ${ocupada ? `<small>Permanência ${escapar(permanencia(item.atendimento.aberto_em, instante))}</small>` : ''}
+          ${seloEmpresa}
           ${item.ativo === false ? '<small>Desativada</small>' : ''}
         </button>`;
     }).join('');
@@ -597,7 +701,16 @@
       <button type="button" class="list-group-item list-group-item-action py-2" data-acao="selecionar-cliente" data-cliente-id="${escapar(cliente.id)}" data-cliente-nome="${escapar(cliente.nome)}">${escapar(cliente.nome || `Cliente nº ${cliente.id}`)}</button>
     `).join('');
     let corpo = '';
-    if (situacao === 'LIVRE') {
+    const mesaOutraEmpresa = estado.escopoEstabelecimento === true
+      && mesa && mesa.empresa_contexto === false;
+    if (mesaOutraEmpresa) {
+      corpo = `
+        <p>Mesa vinculada a <strong>${escapar(mesa.empresa_rotulo || `Empresa #${mesa.empresa_id}`)}</strong>.</p>
+        <p class="text-muted">O atendimento desta mesa pertence a outra empresa. Troque o contexto da empresa para consultar ou operar.</p>
+      `;
+    } else if (situacao === 'LIVRE') {
+      const podeAbrirAtendimento = typeof window.temPermissaoIndividual !== 'function'
+        || window.temPermissaoIndividual('mesas_abrir_atendimento');
       corpo = `
         <p>Estado <strong>LIVRE</strong>.</p>
         ${mesa && mesa.ativo === false ? '<p>Mesa desativada. O atendimento não pode ser aberto.</p>' : `
@@ -607,7 +720,7 @@
           <input id="mesasClienteId" type="hidden" value="${escapar(estado.clienteId)}">
           <div id="mesasClienteSugestoes" class="list-group shadow-sm" style="${sugestoesCliente ? 'max-height:180px;overflow:auto;position:relative;z-index:2' : 'display:none'}">${sugestoesCliente}</div>
           <div class="form-text mb-2" id="mesasClienteAjuda" role="status">${escapar(estado.clienteBuscaStatus || (estado.clienteId ? `Cliente selecionado: ${estado.clienteNome}` : 'Pesquise e selecione um cliente cadastrado para vinculá-lo à mesa.'))}</div>
-          <button type="button" class="btn btn-success" data-acao="abrir">Abrir atendimento</button>`}
+          ${podeAbrirAtendimento ? '<button type="button" class="btn btn-success" data-acao="abrir">Abrir atendimento</button>' : '<p class="text-muted">Sem permissão para abrir atendimento.</p>'}`}
       `;
     } else if (situacao === 'FECHAMENTO') {
       corpo = `
@@ -615,22 +728,36 @@
         <p>Esta mesa está em processo de fechamento.</p>
         ${blocoAtendimento(atendimento, instante, estado.pedidos)}
         ${blocoPedidos(estado.pedidos)}
-        <button type="button" class="btn btn-outline-primary mb-3" data-acao="pedidos">Ver todos os pedidos</button>
+        ${typeof window.temPermissaoIndividual !== 'function' || window.temPermissaoIndividual('pedidos_visualizar')
+          ? '<button type="button" class="btn btn-outline-primary mb-3" data-acao="pedidos">Ver todos os pedidos</button>'
+          : ''}
       `;
     } else {
+      const podeLancarPedido = typeof window.temPermissaoIndividual !== 'function'
+        || window.temPermissaoIndividual('pedidos_criar');
+      const podeEncerrarAtendimento = typeof window.temPermissaoIndividual !== 'function'
+        || window.temPermissaoIndividual('mesas_encerrar_atendimento');
+      const podeTransferirAtendimento = typeof window.temPermissaoIndividual !== 'function'
+        || window.temPermissaoIndividual('mesas_transferir_atendimento');
       const opcoes = livres.map((item) => `
         <option value="${escapar(item.id)}"${String(item.id) === String(estado.destinoId) ? ' selected' : ''}>${numeroMesa(item.numero)}</option>`).join('');
       const destino = livres.find((item) => String(item.id) === String(estado.destinoId));
       const semPedidos = !(estado.pedidos || []).length;
+      const aguardandoPagamento = atendimentoAguardandoPagamento(estado.pedidos);
       corpo = `
         <p>Estado <strong>OCUPADA</strong>.</p>
+        ${aguardandoPagamento
+          ? '<p class="alert alert-warning py-2" role="status">Itens já retirados na cozinha. A mesa só fica livre depois do pagamento no PDV (ou cancelamento do pedido).</p>'
+          : ''}
         ${blocoAtendimento(atendimento, instante, estado.pedidos)}
         ${blocoPedidos(estado.pedidos)}
         <div class="d-flex flex-wrap gap-2 mb-3">
-          ${mesa && mesa.ativo === false ? '' : '<button type="button" class="btn btn-success" data-acao="lancar">Lançar pedido</button>'}
-          <button type="button" class="btn btn-outline-primary" data-acao="pedidos">Ver todos os pedidos</button>
+          ${mesa && mesa.ativo === false ? '' : (podeLancarPedido ? '<button type="button" class="btn btn-success" data-acao="lancar">Lançar pedido</button>' : '')}
+          ${typeof window.temPermissaoIndividual !== 'function' || window.temPermissaoIndividual('pedidos_visualizar')
+            ? '<button type="button" class="btn btn-outline-primary" data-acao="pedidos">Ver todos os pedidos</button>'
+            : ''}
           ${semPedidos
-            ? '<button type="button" class="btn btn-outline-warning" data-acao="liberar" title="Encerrar atendimento sem pedido vinculado">Liberar mesa</button>'
+            ? (podeEncerrarAtendimento ? '<button type="button" class="btn btn-outline-warning" data-acao="liberar" title="Encerrar atendimento sem pedido vinculado">Liberar mesa</button>' : '')
             : ''}
         </div>
         ${semPedidos
@@ -642,7 +769,7 @@
           ${opcoes}
         </select>
         ${destino ? `<p>Transferir da mesa ${numero} para a mesa ${numeroMesa(destino.numero)}.</p>
-          <button type="button" class="btn btn-primary" data-acao="transferir">Confirmar transferência</button>` : (livres.length ? '' : '<p>Não há outra mesa livre nesta empresa.</p>')}
+          ${podeTransferirAtendimento ? '<button type="button" class="btn btn-primary" data-acao="transferir">Confirmar transferência</button>' : '<p class="text-muted">Sem permissão para transferir atendimento.</p>'}` : (livres.length ? '' : '<p>Não há outra mesa livre nesta empresa.</p>')}
       `;
     }
     return `
@@ -712,9 +839,19 @@
         ? `<div>Cliente ${escapar(String(pedido.cliente_nome).trim())}</div>`
         : '';
       const acao = acaoDoPedido(pedido);
-      const botaoPdv = podeGerarVendaPdv(pedido)
+      const podePrepararPdv = typeof window.podeAbrirPDV === 'function'
+        ? !!window.podeAbrirPDV()
+        : (typeof window.temPermissaoIndividual !== 'function'
+          || window.temPermissaoIndividual('pdv')
+          || window.temPermissaoIndividual('caixa'));
+      const botaoPdv = podeGerarVendaPdv(pedido) && podePrepararPdv
         ? `<button type="button" class="btn btn-outline-success btn-sm mt-2" data-acao="venda-pdv" data-pedido-id="${escapar(pedido.id)}" title="Preparar e abrir a venda deste pedido no PDV">Gerar venda no PDV</button>`
         : '';
+      const avisoPagamento = pedidoAguardandoPagamento(pedido)
+        ? '<div class="text-warning small mt-1">Aguardando pagamento no PDV para liberar a mesa.</div>'
+        : (pedidoComercialAberto(pedido)
+          ? '<div class="text-muted small mt-1">Pedido em aberto: a mesa permanece ocupada até faturar ou cancelar.</div>'
+          : '');
       return `
         <article class="mesas-pedido">
           <strong>${escapar(pedido.codigo || ('Pedido ' + pedido.id))}</strong>
@@ -724,6 +861,7 @@
           <div>Envio ${escapar(prep.enviado_em || '—')}</div>
           <div>Tempo ${escapar(tempo)}</div>
           ${total}
+          ${avisoPagamento}
           <div class="d-flex flex-wrap gap-2 mt-2">
             <button type="button" class="btn btn-outline-primary btn-sm" data-acao="pedido" data-pedido-id="${escapar(pedido.id)}">${escapar(acao.rotulo)}</button>
             ${botaoPdv}

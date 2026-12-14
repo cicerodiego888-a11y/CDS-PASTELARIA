@@ -111,7 +111,7 @@ describe('modal de novo pedido', () => {
       empresaId: 1,
       fetchJson: async (method, caminho) => {
         posts.push(method);
-        if (caminho === '/mesas/situacao') {
+        if (caminho === '/mesas/situacao?escopo=estabelecimento') {
           return { itens: [{ id: 2, numero: 2, ativo: true, situacao: 'OCUPADA', atendimento: { id: 9 } }] };
         }
         return { atendimento: { id: 9 } };

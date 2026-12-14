@@ -15,6 +15,7 @@ const { prepararComposicaoPedidoPdv } = require('./PedidoPdvComposicaoService');
 const PedidoFaturamentoOperacaoRepository = require('../faturamento/PedidoFaturamentoOperacaoRepository');
 const { criarCotadorPreco, CotacaoPrecoErro, TIPO_VENDA } = require('./CotacaoPrecoProdutoService');
 const { obterModoEstoqueEmpresa } = require('../empresas/EmpresaModoEstoqueService');
+const OrigemVendaService = require('./OrigemVendaService');
 
 const CATEGORIA_PASTEIS = 'PASTEIS';
 const OBS_ORIGEM = 'VENDA_POR_VALOR_PASTEIS';
@@ -427,6 +428,7 @@ function distribuirValorFiscalVendaPorValor(composicao, produtoPastelId) {
  * @param {number|null} [params.operadorId]
  * @param {string|null} [params.chaveIdempotencia]
  * @param {number|null} [params.clienteId]
+ * @param {string|number} params.codigoOrigem código cadastrado da origem da venda
  */
 async function iniciarVendaPorValorPasteis(params = {}, deps = {}) {
   const db = params.db;
@@ -446,6 +448,16 @@ async function iniciarVendaPorValorPasteis(params = {}, deps = {}) {
       ? params.quantidadePasteis
       : params.quantidade_pasteis
   );
+
+  const resolverOrigem = deps.resolverOrigemParaVenda || OrigemVendaService.resolverOrigemParaVenda;
+  const origemVenda = await resolverOrigem(
+    db,
+    empresaId,
+    params.codigoOrigem != null ? params.codigoOrigem : params.codigo_origem,
+    { exigirCodigo: true }
+  );
+  const origemSnap = OrigemVendaService.snapshotOrigemVenda(origemVenda);
+
   const produtoPastel = await resolverProdutoPastel(
     db,
     params.produtoPastelId != null ? params.produtoPastelId : params.produto_pastel_id
@@ -563,7 +575,12 @@ async function iniciarVendaPorValorPasteis(params = {}, deps = {}) {
       itens: payloadPersistido.itens,
       fingerprint: payloadPersistido.fingerprint,
       modo_estoque: modoEstoque.modo,
-      pedido_repetido: criado.repetido === true || criado.idempotente === true
+      pedido_repetido: criado.repetido === true || criado.idempotente === true,
+      origem_venda_id: origemSnap.origem_venda_id,
+      origem_venda_codigo: origemSnap.origem_venda_codigo,
+      origem_venda_nome: origemSnap.origem_venda_nome,
+      origem_venda_obrigatoria: true,
+      origem_venda_modo: 'VENDA_POR_VALOR'
     };
   }
 
@@ -615,7 +632,12 @@ async function iniciarVendaPorValorPasteis(params = {}, deps = {}) {
     itens: preparacao.payload.itens,
     fingerprint: preparacao.payload.fingerprint,
     modo_estoque: modoEstoque.modo,
-    pedido_repetido: criado.repetido === true || criado.idempotente === true
+    pedido_repetido: criado.repetido === true || criado.idempotente === true,
+    origem_venda_id: origemSnap.origem_venda_id,
+    origem_venda_codigo: origemSnap.origem_venda_codigo,
+    origem_venda_nome: origemSnap.origem_venda_nome,
+    origem_venda_obrigatoria: true,
+    origem_venda_modo: 'VENDA_POR_VALOR'
   };
 }
 

@@ -13,6 +13,9 @@
   let emProcessamento = false;
   let ultimaComposicao = null;
   let produtoPastelIdSelecionado = null;
+  let handoffEmConfirmacao = false;
+  let origemConsultaTimer = null;
+  let origemResolvida = null;
 
   function apiBase() {
     if (typeof API_URL === 'string' && API_URL) return API_URL.replace(/\/$/, '');
@@ -154,6 +157,12 @@
                 <label class="form-label" for="pdvVvQtd">Quantidade de pastéis</label>
                 <input type="number" class="form-control" id="pdvVvQtd" min="1" step="1" value="1" inputmode="numeric">
               </div>
+              <div class="mb-3">
+                <label class="form-label" for="pdvVvOrigemCodigo">Código da origem</label>
+                <input type="text" class="form-control" id="pdvVvOrigemCodigo" inputmode="numeric"
+                  placeholder="Ex.: 02" autocomplete="off" maxlength="4">
+                <div class="form-text" id="pdvVvOrigemNome">Informe o código para identificar a origem da venda.</div>
+              </div>
               <div class="mb-0 d-none" id="pdvVvPastelBox">
                 <label class="form-label" for="pdvVvPastelId">Pastel (selecione quando houver mais de um)</label>
                 <select class="form-select" id="pdvVvPastelId"></select>
@@ -194,6 +203,9 @@
                 Pastel: <strong>${escapeHtml(data.produto_pastel_nome || String(data.produto_pastel_id || ''))}</strong>
                 · Qtd informada: <strong>${Number(data.quantidade_pasteis) || '—'}</strong>
                 · Valor informado: <strong>${formatarMoeda(data.valor_total_informado)}</strong>${modo}
+                ${data.origem_venda_nome
+                  ? ` · Origem: <strong>${escapeHtml(data.origem_venda_nome)}</strong>`
+                  : ''}
               </p>
               <div class="table-responsive">
                 <table class="table table-sm table-striped mb-2">
@@ -243,6 +255,50 @@
     box.classList.add('d-none');
   }
 
+  function atualizarRotuloOrigem(texto, ok) {
+    const el = document.getElementById('pdvVvOrigemNome');
+    if (!el) return;
+    el.textContent = texto || 'Informe o código para identificar a origem da venda.';
+    el.classList.toggle('text-success', !!ok);
+    el.classList.toggle('text-danger', ok === false);
+  }
+
+  async function consultarOrigemPorCodigo(codigoRaw) {
+    const codigo = String(codigoRaw == null ? '' : codigoRaw).trim();
+    if (!codigo) {
+      origemResolvida = null;
+      atualizarRotuloOrigem('Informe o código para identificar a origem da venda.');
+      return null;
+    }
+    try {
+      const resp = await fetch(
+        `${apiBase()}/origens-venda/codigo/${encodeURIComponent(codigo)}`,
+        { headers: headersJson() }
+      );
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        origemResolvida = null;
+        atualizarRotuloOrigem(
+          data.mensagem || data.error || 'Origem não encontrada.',
+          false
+        );
+        return null;
+      }
+      origemResolvida = data.origem || null;
+      atualizarRotuloOrigem(
+        origemResolvida
+          ? `${origemResolvida.codigo} — ${origemResolvida.nome}`
+          : 'Origem não encontrada.',
+        !!origemResolvida
+      );
+      return origemResolvida;
+    } catch (err) {
+      origemResolvida = null;
+      atualizarRotuloOrigem(err.message || 'Falha ao consultar origem.', false);
+      return null;
+    }
+  }
+
   function setProcessando(ativo) {
     emProcessamento = !!ativo;
     const btn = document.getElementById('pdvVvContinuar');
@@ -264,6 +320,7 @@
 
     produtoPastelIdSelecionado = null;
     ultimaComposicao = null;
+    origemResolvida = null;
     const container = garantirContainer();
     container.innerHTML = montarHtmlEntrada();
     const el = document.getElementById(MODAL_ENTRADA_ID);
@@ -273,6 +330,7 @@
     }
     const valorInput = document.getElementById('pdvVvValor');
     const qtdInput = document.getElementById('pdvVvQtd');
+    const origemInput = document.getElementById('pdvVvOrigemCodigo');
     if (valorInput) {
       valorInput.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') {
@@ -283,6 +341,20 @@
     }
     if (qtdInput) {
       qtdInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          onContinuar();
+        }
+      });
+    }
+    if (origemInput) {
+      origemInput.addEventListener('input', () => {
+        if (origemConsultaTimer) clearTimeout(origemConsultaTimer);
+        origemConsultaTimer = setTimeout(() => {
+          consultarOrigemPorCodigo(origemInput.value);
+        }, 350);
+      });
+      origemInput.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') {
           e.preventDefault();
           onContinuar();
@@ -315,9 +387,19 @@
 
     const valorRaw = (document.getElementById('pdvVvValor') || {}).value;
     const qtdRaw = (document.getElementById('pdvVvQtd') || {}).value;
+    const origemRaw = (document.getElementById('pdvVvOrigemCodigo') || {}).value;
     const valid = validarEntrada(valorRaw, qtdRaw);
     if (!valid.ok) {
       exibirErroEntrada(valid.message);
+      return;
+    }
+    if (!String(origemRaw || '').trim()) {
+      exibirErroEntrada('Informe o código da origem.');
+      return;
+    }
+    const origemOk = await consultarOrigemPorCodigo(origemRaw);
+    if (!origemOk) {
+      exibirErroEntrada('Origem não encontrada. Verifique o código informado.');
       return;
     }
 
@@ -329,7 +411,8 @@
 
     const corpo = {
       valor_total: valid.valor,
-      quantidade_pasteis: valid.quantidade
+      quantidade_pasteis: valid.quantidade,
+      codigo_origem: origemOk.codigo
     };
     if (produtoPastelIdSelecionado) {
       corpo.produto_pastel_id = produtoPastelIdSelecionado;
@@ -376,12 +459,19 @@
   }
 
   function abrirModalConferencia(data) {
+    handoffEmConfirmacao = false;
     const container = garantirContainer();
     container.innerHTML = montarHtmlConferencia(data);
     const el = document.getElementById(MODAL_CONF_ID);
     document.getElementById('pdvVvConfirmar')?.addEventListener('click', onConfirmarHandoff);
     document.getElementById('pdvVvConfCancelar')?.addEventListener('click', onCancelarConferencia);
     document.getElementById('pdvVvConfFechar')?.addEventListener('click', onCancelarConferencia);
+    el.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      e.stopPropagation();
+      onConfirmarHandoff();
+    });
     mostrarModal(el);
   }
 
@@ -392,6 +482,7 @@
   }
 
   function onConfirmarHandoff() {
+    if (handoffEmConfirmacao) return;
     const data = ultimaComposicao;
     if (!data || !Array.isArray(data.itens) || !data.itens.length) {
       notificar('Composição inválida para carregar no PDV.', 'danger');
@@ -404,6 +495,7 @@
       notificar('Não foi possível preparar o handoff do pedido.', 'danger');
       return;
     }
+    handoffEmConfirmacao = true;
     ocultarModal(document.getElementById(MODAL_CONF_ID));
     if (typeof global.aplicarHandoffPedidoPdv === 'function') {
       global.aplicarHandoffPedidoPdv();

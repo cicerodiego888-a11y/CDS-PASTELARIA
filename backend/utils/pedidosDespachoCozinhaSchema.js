@@ -31,11 +31,47 @@ const COLUNAS_PEDIDO = Object.freeze([
   'cozinha_despacho_codigo'
 ]);
 
+const COLUNAS_DESPACHO_PEDIDO = Object.freeze([
+  'id',
+  'empresa_id',
+  'pedido_id',
+  'unidade_id',
+  'rodada_id',
+  'status',
+  'idempotency_key',
+  'claim_token',
+  'codigo_falha',
+  'mensagem_falha',
+  'created_at',
+  'updated_at'
+]);
+
+const COLUNAS_PEDIDO_DESTINO = Object.freeze([
+  'cozinha_canal_codigo',
+  'unidade_cozinha_destino_id',
+  'cozinha_resolucao_status'
+]);
+
+const TABELAS_COZINHA_DESPACHO = Object.freeze([
+  'cozinha_unidades',
+  'cozinha_rodadas',
+  'cozinha_itens',
+  'cozinha_comandas',
+  'cozinha_estacoes_impressao',
+  'cozinha_impressao_fila'
+]);
+
 async function verificarSchemaDespachoPedidoCozinha(db) {
   if (!db) {
     return { disponivel: false, faltando: ['cozinha_pedido_despachos', ...COLUNAS_PEDIDO], skipped: true };
   }
   const faltando = [];
+  for (const tabela of TABELAS_COZINHA_DESPACHO) {
+    const existente = await dbGet(db, `
+      SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?
+    `, [tabela]);
+    if (!existente) faltando.push(tabela);
+  }
   const tabela = await dbGet(db, `
     SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'cozinha_pedido_despachos'
   `);
@@ -44,14 +80,16 @@ async function verificarSchemaDespachoPedidoCozinha(db) {
   } else {
     const colunasDespacho = await dbAll(db, 'PRAGMA table_info(cozinha_pedido_despachos)');
     const nomesDespacho = new Set((colunasDespacho || []).map((c) => String(c.name).toLowerCase()));
-    if (!nomesDespacho.has('claim_token')) {
-      faltando.push('cozinha_pedido_despachos.claim_token');
+    for (const col of COLUNAS_DESPACHO_PEDIDO) {
+      if (!nomesDespacho.has(col)) {
+        faltando.push(`cozinha_pedido_despachos.${col}`);
+      }
     }
   }
 
   const colunas = await dbAll(db, 'PRAGMA table_info(pedidos)');
   const nomes = new Set((colunas || []).map((c) => String(c.name).toLowerCase()));
-  for (const col of COLUNAS_PEDIDO) {
+  for (const col of [...COLUNAS_PEDIDO_DESTINO, ...COLUNAS_PEDIDO]) {
     if (!nomes.has(col)) faltando.push(`pedidos.${col}`);
   }
   return { disponivel: faltando.length === 0, faltando, skipped: false };

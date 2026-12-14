@@ -175,12 +175,12 @@ describe('CDS-ESTOQUE-CONTAGEM-MOBILE-01', { concurrency: false }, () => {
     const id = await criarCoca(db);
     await saldo(db, empresa.id, id, 24000, 0);
     const baixa = mobile.corpoPreview({ id, unidade_comercial: 'UN' }, 10, 0, { tipoAjuste: 'BAIXA', f12On: false });
-    const entrada = mobile.corpoPreview({ id, unidade_comercial: 'UN' }, 10, 0, { tipoAjuste: 'ON', f12On: false });
+    const entrada = mobile.corpoPreview({ id, unidade_comercial: 'UN' }, 26, 0, { tipoAjuste: 'ON', f12On: false });
     const pBaixa = await previewOficial(db, empresa.id, baixa);
     const pEntrada = await previewOficial(db, empresa.id, entrada);
     assert.equal(pBaixa.tipo_ajuste, 'BAIXA');
     assert.equal(pBaixa.quantidade_fiscal_convertida, 15000);
-    assert.equal(pBaixa.saldo_fiscal_previsto, 9000);
+    assert.equal(pBaixa.saldo_fiscal_previsto, 15000);
     assert.equal(pEntrada.tipo_ajuste, 'ACRESCIMO');
     assert.equal(pEntrada.saldo_fiscal_previsto, 39000);
     assert.equal(await lerSaldo(db, empresa.id, id).then((s) => s.fiscal), 24000);
@@ -296,7 +296,7 @@ describe('CDS-ESTOQUE-CONTAGEM-MOBILE-01', { concurrency: false }, () => {
     const { db, empresa } = await setup();
     const id = await criarCoca(db, { codigo: 'IDEM' });
     await saldo(db, empresa.id, id, 24000, 0);
-    const preview = await previewOficial(db, empresa.id, mobile.corpoPreview({ id, unidade_comercial: 'UN' }, 10, 0, { tipoAjuste: 'ACRESCIMO' }));
+    const preview = await previewOficial(db, empresa.id, mobile.corpoPreview({ id, unidade_comercial: 'UN' }, 26, 0, { tipoAjuste: 'ACRESCIMO' }));
     const item = itemOficial(preview);
     const a = await EstoqueContagemFisicaService.registrarContagemFisica({
       db, empresaId: empresa.id, chaveIdempotencia: 'mobile-retry', itens: exigirSnapshotItensOficiais([item])
@@ -350,7 +350,7 @@ describe('CDS-ESTOQUE-CONTAGEM-MOBILE-01', { concurrency: false }, () => {
     await saldo(db, empresa.id, id, 24000, 0);
     await saldo(db, empresaB.id, id, 8000, 400);
     await run(db, 'UPDATE produtos SET saldo_fiscal = 24000, saldo_nao_fiscal = 0, estoque_atual = 24000 WHERE id = ?', [id]);
-    const preview = await previewOficial(db, empresa.id, mobile.corpoPreview({ id, unidade_comercial: 'UN' }, 10, 0, { tipoAjuste: 'BAIXA' }));
+    const preview = await previewOficial(db, empresa.id, mobile.corpoPreview({ id, unidade_comercial: 'UN' }, 6, 0, { tipoAjuste: 'BAIXA' }));
     await EstoqueContagemFisicaService.registrarContagemFisica({
       db, empresaId: empresa.id, chaveIdempotencia: 'mobile-iso',
       itens: exigirSnapshotItensOficiais([itemOficial(preview)])

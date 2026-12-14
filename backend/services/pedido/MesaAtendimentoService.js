@@ -332,6 +332,82 @@ async function listarSituacao(empresaId, opts = {}) {
   };
 }
 
+async function listarMesasDisponiveisParaAbertura(empresaId, opts = {}) {
+  const emp = exigirEmpresa(empresaId);
+  if (opts.operadorId) {
+    try {
+      await reconciliarAtendimentosQuitados(emp, { operadorId: opts.operadorId }, opts);
+    } catch (_err) { /* a disponibilidade segue calculada mesmo se a reconciliação falhar */ }
+  }
+  const mesas = await all(conn(opts), `
+    SELECT m.id, m.numero
+    FROM mesas m
+    WHERE m.empresa_id = ?
+      AND m.ativo = 1
+      AND NOT EXISTS (
+        SELECT 1
+        FROM mesa_atendimentos ma
+        WHERE ma.empresa_id = m.empresa_id
+          AND ma.mesa_id = m.id
+          AND ma.estado IN ('OCUPADA', 'FECHAMENTO')
+      )
+    ORDER BY m.numero ASC
+  `, [emp]);
+  return {
+    success: true,
+    itens: mesas.map((mesa) => ({ id: mesa.id, numero: mesa.numero }))
+  };
+}
+
+async function consultarEstadoOperacional(empresaId, mesaId, opts = {}) {
+  const emp = exigirEmpresa(empresaId);
+  const mesa = await MesaService.obterDaEmpresa(emp, mesaId, opts);
+  const atendimento = await atendimentoAtivo(conn(opts), emp, mesa.id);
+  return {
+    success: true,
+    id: mesa.id,
+    numero: mesa.numero,
+    ativo: mesa.ativo,
+    situacao: situacaoDe(atendimento && atendimento.estado),
+    atendimento: atendimento ? { id: atendimento.id, estado: atendimento.estado } : null
+  };
+}
+
+async function listarDestinosTransferencia(empresaId, mesaOrigemId, opts = {}) {
+  const emp = exigirEmpresa(empresaId);
+  const origem = await MesaService.obterDaEmpresa(emp, mesaOrigemId, opts);
+  if (!origem.ativo) {
+    throw erro('A mesa de origem está desativada.', 409, 'MESA_INATIVA');
+  }
+  const atendimentoOrigem = await atendimentoAtivo(conn(opts), emp, origem.id);
+  if (!atendimentoOrigem) {
+    throw erro('A mesa de origem está livre.', 409, 'MESA_LIVRE');
+  }
+  if (atendimentoOrigem.estado === 'FECHAMENTO') {
+    throw erro('O atendimento está em fechamento e não pode ser transferido.', 409, 'ATENDIMENTO_EM_FECHAMENTO');
+  }
+  const destinos = await all(conn(opts), `
+    SELECT m.id, m.numero
+    FROM mesas m
+    WHERE m.empresa_id = ?
+      AND m.ativo = 1
+      AND m.id <> ?
+      AND NOT EXISTS (
+        SELECT 1
+        FROM mesa_atendimentos ma
+        WHERE ma.empresa_id = m.empresa_id
+          AND ma.mesa_id = m.id
+          AND ma.estado IN ('OCUPADA', 'FECHAMENTO')
+      )
+    ORDER BY m.numero ASC
+  `, [emp, origem.id]);
+  return {
+    success: true,
+    mesa_origem: { id: origem.id, numero: origem.numero },
+    destinos: destinos.map((mesa) => ({ id: mesa.id, numero: mesa.numero }))
+  };
+}
+
 async function encerrar(empresaId, mesaId, entrada = {}, opts = {}) {
   const emp = exigirEmpresa(empresaId);
   const operadorId = exigirOperador(entrada.operadorId);
@@ -657,10 +733,118 @@ async function encerrarAtendimentoQuitado(empresaId, pedidoId, entrada = {}, opt
   });
 }
 
+/**
+ * PDV MULTIEMPRESA — visibilidade das mesas físicas do estabelecimento.
+ *
+ * As mesas são cadastradas por empresa, mas o salão é físico e único: a
+ * consulta devolve o cadastro de todas as empresas autorizadas do operador,
+ * para que a grade não desapareça ao trocar a empresa selecionada.
+ *
+ * Isolamento preservado:
+ * - cada item continua sendo a linha de `mesas` da sua própria empresa
+ *   (`empresa_id`, `id` intactos — sem duplicar nem fundir cadastros);
+ * - a situação vem exclusivamente do atendimento cuja `mesa_id` é a da
+ *   linha (mesa_id é único global) e `empresa_id` do atendimento é o da
+ *   empresa dona da mesa — nunca há atendimento "emprestado" entre CNPJs;
+ * - `empresa_contexto` marca se a mesa pertence à empresa ativa do contexto;
+ *   `empresa_rotulo` identifica a empresa dona para a interface distinguir
+ *   atendimentos de outra empresa.
+ *
+ * O escopo é o mesmo do seletor de empresa: vínculos ativos do operador
+ * (admin operacional enxerga todas as empresas ativas). Sem usuário
+ * resolvido, restringe à empresa do contexto — nunca amplia por conta própria.
+ */
+async function listarEmpresasVisiveisEstabelecimento(empresaContexto, opts = {}) {
+  const db = conn(opts);
+  const ids = new Set();
+  const usuario = opts.usuario || opts.user || null;
+  const usuarioId = opts.usuarioId != null
+    ? opts.usuarioId
+    : (usuario && (usuario.id != null ? usuario.id : usuario.usuario_id));
+  if (usuario || usuarioId != null) {
+    try {
+      const UsuarioEmpresaService = opts.UsuarioEmpresaService
+        || require('../empresas/UsuarioEmpresaService');
+      const permitidas = await UsuarioEmpresaService.listarEmpresasPermitidas(
+        usuario != null ? usuario : usuarioId,
+        { db, user: usuario || undefined }
+      );
+      for (const e of permitidas || []) {
+        const id = Number(e && (e.id != null ? e.id : e.empresa_id));
+        if (Number.isInteger(id) && id > 0) ids.add(id);
+      }
+    } catch (_) {
+      // Sem resolução de permissão: cai no fallback da empresa do contexto.
+    }
+  }
+  if (!ids.size) ids.add(empresaContexto);
+  ids.add(empresaContexto);
+  return [...ids];
+}
+
+async function listarSituacaoEstabelecimento(empresaId, opts = {}) {
+  const emp = exigirEmpresa(empresaId);
+  const db = conn(opts);
+  const empresasVisiveis = await listarEmpresasVisiveisEstabelecimento(emp, opts);
+
+  if (opts.operadorId) {
+    for (const empresaVisivel of empresasVisiveis) {
+      try {
+        await reconciliarAtendimentosQuitados(empresaVisivel, { operadorId: opts.operadorId }, opts);
+      } catch (_err) { /* a grade continua mesmo se o encerramento falhar */ }
+    }
+  }
+
+  const placeholders = empresasVisiveis.map(() => '?').join(',');
+  const cadastro = await all(db, `
+    SELECT m.*, e.razao_social, e.nome_fantasia
+    FROM mesas m
+    LEFT JOIN empresas e ON e.id = m.empresa_id
+    WHERE m.empresa_id IN (${placeholders})
+    ORDER BY m.numero ASC, m.empresa_id ASC, m.id ASC
+  `, empresasVisiveis);
+
+  // Atendimento ativo por mesa_id (único global). O empresa_id do atendimento
+  // é sempre o da empresa dona da mesa — o isolamento é estrutural.
+  const ativos = await all(db, `
+    SELECT ma.*, c.nome AS cliente_nome
+    FROM mesa_atendimentos ma
+    LEFT JOIN clientes c ON c.id = ma.cliente_id
+    WHERE ma.estado IN ('OCUPADA', 'FECHAMENTO')
+  `);
+  const porMesa = new Map(ativos.map((row) => [Number(row.mesa_id), row]));
+
+  return {
+    success: true,
+    escopo: 'estabelecimento',
+    empresa_contexto_id: emp,
+    empresas_visiveis: empresasVisiveis,
+    itens: cadastro.map((row) => {
+      const atendimento = porMesa.get(Number(row.id)) || null;
+      const empresaContexto = Number(row.empresa_id) === emp;
+      return {
+        id: row.id,
+        empresa_id: row.empresa_id,
+        empresa_rotulo: row.nome_fantasia || row.razao_social || `Empresa #${row.empresa_id}`,
+        empresa_contexto: empresaContexto,
+        numero: row.numero,
+        nome: `Mesa ${row.numero}`,
+        ativo: row.ativo === 1 || row.ativo === true,
+        situacao: situacaoDe(atendimento && atendimento.estado),
+        atendimento: mapear(atendimento)
+      };
+    })
+  };
+}
+
 module.exports = {
   abrir,
   consultarAtivo,
   listarSituacao,
+  listarSituacaoEstabelecimento,
+  listarMesasDisponiveisParaAbertura,
+  consultarEstadoOperacional,
+  listarDestinosTransferencia,
   encerrar,
   transferir,
   resolverParaNovoPedido,

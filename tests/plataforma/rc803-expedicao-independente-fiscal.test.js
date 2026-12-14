@@ -150,10 +150,12 @@ describe('RC8.0.3 — UI/API sem acoplamento fiscal→expedicao', () => {
     assert.match(cfg, /habilitar_expedicao/);
   });
 
-  it('save envia habilitar_expedicao + legado habilitar_faturamento', () => {
+  it('save genérico não envia estados comerciais; fluxo específico usa o catálogo', () => {
     const js = read('frontend/erp/js/configuracoes.js');
-    assert.match(js, /habilitar_expedicao:/);
-    assert.match(js, /habilitar_faturamento:/);
+    assert.doesNotMatch(js, /habilitar_expedicao:/);
+    assert.doesNotMatch(js, /habilitar_faturamento:/);
+    const centro = read('frontend/erp/js/cds-centro-configuracoes.js');
+    assert.match(centro, /data-modulo-chave="habilitar_expedicao"/);
   });
 
   it('API /api/faturamento continua com exigirRecurso faturamento (alias comercial)', () => {

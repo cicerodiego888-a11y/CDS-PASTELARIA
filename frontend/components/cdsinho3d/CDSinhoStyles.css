@@ -1,0 +1,50 @@
+/* CDSinho3D — mascote 3D do CDS Sistemas */
+
+.cdsinho-3d-slot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 96px;
+}
+
+.cdsinho-3d {
+  width: 110px;
+  max-width: 34%;
+  aspect-ratio: 5 / 6;
+  flex: 0 0 auto;
+}
+
+.cdsinho-3d-canvas {
+  border-radius: 10px;
+}
+
+/* fallback quando WebGL/modelo indisponível: esconde o slot sem quebrar o alerta */
+.cdsinho-3d-slot.cdsinho-3d--indisponivel,
+.cdsinho-3d.cdsinho-3d--indisponivel {
+  display: none;
+}
+
+/* layout do alerta NFC-e com o CDSinho */
+.cdsinho-alerta {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  text-align: left;
+}
+
+.cdsinho-alerta-texto {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.cdsinho-alerta--sucesso .cdsinho-alerta-texto h5 {
+  color: #157347;
+}
+
+.cdsinho-alerta--erro .cdsinho-alerta-texto h5 {
+  color: #b02a37;
+}
+
+.cdsinho-alerta--nao-confirmado .cdsinho-alerta-texto h5 {
+  color: #9a6700;
+}

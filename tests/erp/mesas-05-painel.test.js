@@ -188,7 +188,7 @@ describe('ações e concorrência', () => {
       : item));
     const { control } = montar(async (method, path) => {
       chamadas.push({ method, path });
-      if (path === '/mesas/situacao') return { itens: situacao.filter((i) => i.empresa_id === 1) };
+      if (path === '/mesas/situacao?escopo=estabelecimento') return { itens: situacao.filter((i) => i.empresa_id === 1) };
       if (path === '/mesas/2/atendimento' && method === 'GET') {
         const mesa = situacao.find((i) => i.id === 2);
         return { situacao: mesa.situacao, numero: 2, atendimento: mesa.atendimento };
@@ -216,7 +216,7 @@ describe('ações e concorrência', () => {
     let situacao = itensEmpresa();
     const { control } = montar(async (method, path, corpo) => {
       chamadas.push({ method, path, corpo });
-      if (path === '/mesas/situacao') return { itens: situacao };
+      if (path === '/mesas/situacao?escopo=estabelecimento') return { itens: situacao };
       if (path === '/mesas/1/atendimento' && method === 'GET') {
         return { situacao: 'LIVRE', numero: 1, atendimento: null };
       }
@@ -257,7 +257,7 @@ describe('ações e concorrência', () => {
     let situacao = itensEmpresa();
     const { control } = montar(async (method, path, corpo, chave) => {
       chamadas.push({ method, path, corpo, chave });
-      if (path === '/mesas/situacao') return { itens: situacao };
+      if (path === '/mesas/situacao?escopo=estabelecimento') return { itens: situacao };
       if (path === '/mesas/1/atendimento' && method === 'GET') {
         return { situacao: 'LIVRE', numero: 1, atendimento: null };
       }
@@ -299,7 +299,7 @@ describe('ações e concorrência', () => {
     let ocuparDestino = false;
     const { control } = montar(async (method, path, corpo) => {
       chamadas.push({ method, path, corpo });
-      if (path === '/mesas/situacao') {
+      if (path === '/mesas/situacao?escopo=estabelecimento') {
         const itens = itensEmpresa().map((item) => {
           if (ocuparDestino && item.id === 1) return { ...item, situacao: 'OCUPADA' };
           return item;
@@ -343,7 +343,7 @@ describe('ações e concorrência', () => {
     let consultas = 0;
     const detalhes = [];
     const { control, fila } = montar((method, path) => {
-      if (path === '/mesas/situacao') {
+      if (path === '/mesas/situacao?escopo=estabelecimento') {
         consultas += 1;
         return situacao.promise;
       }
@@ -428,7 +428,7 @@ describe('preparação e transferência concluída', () => {
   it('atualiza origem e destino depois da transferência e informa os conflitos previstos', async () => {
     let situacao = itensEmpresa();
     const { control } = montar(async (method, path) => {
-      if (path === '/mesas/situacao') return { itens: situacao };
+      if (path === '/mesas/situacao?escopo=estabelecimento') return { itens: situacao };
       if (path === '/mesas/2/atendimento' && method === 'GET') {
         return { situacao: 'OCUPADA', numero: 2, atendimento: itensEmpresa()[1].atendimento };
       }
@@ -512,7 +512,7 @@ describe('navegação e permissões', () => {
   it('navega da mesa para a lista de pedidos sem abrir o editor', async () => {
     const idas = [];
     const { control } = montar(async (method, path) => {
-      if (path === '/mesas/situacao') return { itens: itensEmpresa() };
+      if (path === '/mesas/situacao?escopo=estabelecimento') return { itens: itensEmpresa() };
       if (path === '/mesas/2/atendimento') {
         return { situacao: 'OCUPADA', numero: 2, atendimento: itensEmpresa()[1].atendimento };
       }
@@ -533,7 +533,7 @@ describe('navegação e permissões', () => {
   it('oferece gerar venda no PDV e envia o handoff do pedido', async () => {
     const handoffs = [];
     const { control } = montar(async (method, path) => {
-      if (path === '/mesas/situacao') return { itens: itensEmpresa() };
+      if (path === '/mesas/situacao?escopo=estabelecimento') return { itens: itensEmpresa() };
       if (path === '/mesas/2/atendimento') {
         return { situacao: 'OCUPADA', numero: 2, atendimento: itensEmpresa()[1].atendimento };
       }

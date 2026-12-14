@@ -27,6 +27,12 @@ function ler(rel) {
 
 function carregar(opcoes = {}) {
   const memoria = new Map(Object.entries(opcoes.storage || {}));
+  const permissoes = [
+    'pedidos_criar',
+    'pedidos_editar',
+    'pedidos_cancelar',
+    'pedidos_enviar_cozinha'
+  ];
   const contexto = {
     console,
     crypto: opcoes.crypto || crypto,
@@ -53,7 +59,23 @@ function carregar(opcoes = {}) {
     },
     fetch: opcoes.fetch || (async () => { throw new Error('fetch não configurado'); }),
     CdsEmpresaContexto: opcoes.contexto || null,
-    CdsMobileOperacao: opcoes.operacao || null
+    CdsMobileOperacao: opcoes.operacao || null,
+    carregarSessaoVerificada: opcoes.carregarSessaoVerificada || (async () => {
+      if (!memoria.has('token')) return null;
+      const user = {
+        id: 3,
+        username: 'operador',
+        role: 'operador',
+        perfil: 'USUARIO',
+        permissoes
+      };
+      memoria.set('user', JSON.stringify(user));
+      return user;
+    }),
+    temPermissaoIndividual(permissao, user) {
+      const atual = user || JSON.parse(memoria.get('user') || 'null');
+      return !!atual && Array.isArray(atual.permissoes) && atual.permissoes.includes(permissao);
+    }
   };
   contexto.window = contexto;
   contexto.globalThis = contexto;
@@ -176,6 +198,7 @@ describe('Mobile Pedido — página e contrato', () => {
       storage: { token: 'tok-mobile' },
       contexto: contextoEmpresa()
     });
+
     assert.equal(comSessao.MobilePedido.exigirSessao(), true);
 
     const estado = comSessao.MobilePedido.criarEstado();
@@ -197,6 +220,50 @@ describe('Mobile Pedido — página e contrato', () => {
     assert.equal(resultado.mantemCarrinho, true);
     assert.equal(estado.itens.length, 1);
     assert.equal(chamadas, 0);
+  });
+
+  it('redireciona quando a verificação remota da sessão falha', async () => {
+    const tela = telaProdutos();
+    const ctx = carregar({
+      storage: { token: 'token-invalido', user: JSON.stringify({ permissoes: ['pdv'] }) },
+      document: tela.documento,
+      carregarSessaoVerificada: async () => null
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(ctx.location.href, '/login?next=/mobile-pedido');
+  });
+
+  it('mantém criar separado de consultar na sessão operacional do Mobile', async () => {
+    const ctx = carregar({
+      storage: { token: 'token-operacional' },
+      document: { readyState: 'complete', getElementById() { return null; } }
+    });
+    const usuario = await ctx.carregarSessaoVerificada();
+    assert.equal(ctx.temPermissaoIndividual('pedidos_criar', usuario), true);
+    assert.equal(ctx.temPermissaoIndividual('pedidos_visualizar', usuario), false);
+    assert.equal(ctx.temPermissaoIndividual('pdv', usuario), false);
+  });
+
+  it('valida a mesa por consulta operacional sem exigir leitura geral de Mesas', async () => {
+    const ctx = carregar();
+    let urlConsultada = '';
+    const resultado = await ctx.MobilePedido.consultarMesa(23, async (url) => {
+      urlConsultada = url;
+      return {
+        ok: true,
+        json: async () => ({
+          success: true,
+          id: 23,
+          numero: 8,
+          situacao: 'OCUPADA',
+          atendimento: { id: 41, estado: 'OCUPADA' }
+        })
+      };
+    }, {});
+    assert.match(urlConsultada, /\/mesas\/operacoes\/pedido\?mesa_id=23$/);
+    assert.equal(resultado.ok, true);
+    assert.equal(resultado.numero, 8);
+    assert.equal(resultado.atendimentoId, 41);
   });
 
   it('recupera identificação da mesa e a mantém no pedido sem exigir cadastro', async () => {
@@ -285,6 +352,7 @@ describe('Mobile Pedido — página e contrato', () => {
         return { ok: true, json: async () => produtos.find((p) => p.id === id) };
       }
     });
+    await new Promise((resolve) => setImmediate(resolve));
     const busca = tela.elemento('mp-produto-busca');
     const lista = tela.elemento('mp-produto-lista');
     const quantidade = tela.elemento('mp-produto-qtd');
@@ -339,6 +407,7 @@ describe('Mobile Pedido — página e contrato', () => {
         return { ok: true, json: async () => produto };
       }
     });
+    await new Promise((resolve) => setImmediate(resolve));
     const busca = tela.elemento('mp-produto-busca');
     const lista = tela.elemento('mp-produto-lista');
     busca.value = 'pastel';
@@ -357,7 +426,7 @@ describe('Mobile Pedido — página e contrato', () => {
     assert.match(tela.elemento('mp-carrinho-lista').innerHTML, /Pastel de carne/);
   });
 
-  it('novo pedido de mesa não restaura confirmação anterior nem descarta outro rascunho', () => {
+  it('novo pedido de mesa não restaura confirmação anterior nem descarta outro rascunho', async () => {
     for (const [salvo, etapaEsperada, itensEsperados] of [
       [{ etapa: 'confirmado', confirmacao: { id: 5 }, itens: [] }, 'cliente', 0],
       [{ etapa: 'produtos', confirmacao: null, itens: [{ editorId: '1', nome: 'Pendente', quantidade: 1, precoUnitario: 10 }] }, 'produtos', 1],
@@ -385,61 +454,62 @@ describe('Mobile Pedido — página e contrato', () => {
         document: tela.documento,
         fetch: async () => ({ ok: true, json: async () => ({ situacao: 'OCUPADA', numero: 2, atendimento: { id: 9 } }) })
       });
-
-      it('oferece seleção de mesa e mostra a mesa durante o pedido e na confirmação', async () => {
-        assert.match(html, /href="\/mobile-mesas\/"[^>]*>Selecionar mesa<\/a>/);
-        for (const [search, salvo, rotulo, mesa] of [
-          ['', null, 'Pedido sem mesa', 'Sem mesa'],
-          ['?mesa=2', null, 'Mesa selecionada: 12', '12'],
-          ['?mesa=2', { etapa: 'confirmado', confirmacao: { id: 5, codigo: 'PED-5', empresaId: 7, total: 10 }, itens: [] }, 'Mesa selecionada: 12', '12']
-        ]) {
-          const tela = telaProdutos();
-          carregar({
-            search,
-            storage: { token: 'tok-mobile' },
-            contexto: Object.assign(contextoEmpresa(), {
-              listarDisponiveis: async () => [{ id: 7 }],
-              adotarEmpresaPadrao: async () => ({ empresa: { id: 7 } })
-            }),
-            operacao: {
-              lerPedido: () => salvo ? { ok: true, registro: { estado: salvo } } : { ok: false },
-              salvarPedido: () => ({ ok: true })
-            },
-            document: tela.documento,
-            fetch: async () => ({ ok: true, json: async () => ({ situacao: 'OCUPADA', numero: 12, atendimento: { id: 9 } }) })
-          });
-
-          it('mantém a empresa selecionada ao abrir pedido de mesa', async () => {
-            const tela = telaProdutos();
-            let padraoChamado = false;
-            let cabecalhoMesa;
-            carregar({
-              search: '?mesa=2',
-              storage: { token: 'tok-mobile' },
-              contexto: Object.assign(contextoEmpresa(7), {
-                lerEmpresaId: () => 7,
-                listarDisponiveis: async () => [{ id: 7 }, { id: 8 }],
-                adotarEmpresaPadrao: async () => { padraoChamado = true; }
-              }),
-              document: tela.documento,
-              fetch: async (_url, opcoes) => {
-                cabecalhoMesa = opcoes.headers['X-Empresa-Id'];
-                return { ok: true, json: async () => ({ situacao: 'OCUPADA', numero: 12, atendimento: { id: 9 } }) };
-              }
-            });
-            await new Promise((resolve) => setImmediate(resolve));
-            assert.equal(padraoChamado, false);
-            assert.equal(cabecalhoMesa, '7');
-            assert.equal(tela.elemento('mp-mesa-escolhida').textContent, 'Mesa selecionada: 12');
-          });
-          await new Promise((resolve) => setImmediate(resolve));
-          assert.equal(tela.elemento('mp-mesa-escolhida').textContent, rotulo);
-          assert.match(tela.elemento('mp-resumo').innerHTML, new RegExp('<strong>Mesa</strong><br>' + mesa));
-          if (salvo) assert.match(tela.elemento('mp-confirmacao').innerHTML, /<strong>Mesa<\/strong><br>12/);
-        }
-      });
+      await new Promise((resolve) => setImmediate(resolve));
       assert.deepEqual(gravado, { mesaId: 2, etapa: etapaEsperada, itens: itensEsperados });
     }
+  });
+
+  it('oferece seleção de mesa e mostra a mesa durante o pedido e na confirmação', async () => {
+    assert.match(html, /href="\/mobile-mesas\/"[^>]*>Selecionar mesa<\/a>/);
+    for (const [search, salvo, rotulo, mesa] of [
+      ['', null, 'Pedido sem mesa', 'Sem mesa'],
+      ['?mesa=2', null, 'Mesa selecionada: 12', '12'],
+      ['?mesa=2', { etapa: 'confirmado', confirmacao: { id: 5, codigo: 'PED-5', empresaId: 7, total: 10 }, itens: [] }, 'Mesa selecionada: 12', '12']
+    ]) {
+      const tela = telaProdutos();
+      carregar({
+        search,
+        storage: { token: 'tok-mobile' },
+        contexto: Object.assign(contextoEmpresa(), {
+          listarDisponiveis: async () => [{ id: 7 }],
+          adotarEmpresaPadrao: async () => ({ empresa: { id: 7 } })
+        }),
+        operacao: {
+          lerPedido: () => salvo ? { ok: true, registro: { estado: salvo } } : { ok: false },
+          salvarPedido: () => ({ ok: true })
+        },
+        document: tela.documento,
+        fetch: async () => ({ ok: true, json: async () => ({ situacao: 'OCUPADA', numero: 12, atendimento: { id: 9 } }) })
+      });
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(tela.elemento('mp-mesa-escolhida').textContent, rotulo);
+      assert.match(tela.elemento('mp-resumo').innerHTML, new RegExp('<strong>Mesa</strong><br>' + mesa));
+      if (salvo) assert.match(tela.elemento('mp-confirmacao').innerHTML, /<strong>Mesa<\/strong><br>12/);
+    }
+  });
+
+  it('mantém a empresa selecionada ao abrir pedido de mesa', async () => {
+    const tela = telaProdutos();
+    let padraoChamado = false;
+    let cabecalhoMesa;
+    carregar({
+      search: '?mesa=2',
+      storage: { token: 'tok-mobile' },
+      contexto: Object.assign(contextoEmpresa(7), {
+        lerEmpresaId: () => 7,
+        listarDisponiveis: async () => [{ id: 7 }, { id: 8 }],
+        adotarEmpresaPadrao: async () => { padraoChamado = true; }
+      }),
+      document: tela.documento,
+      fetch: async (_url, opcoes) => {
+        cabecalhoMesa = opcoes.headers['X-Empresa-Id'];
+        return { ok: true, json: async () => ({ situacao: 'OCUPADA', numero: 12, atendimento: { id: 9 } }) };
+      }
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(padraoChamado, false);
+    assert.equal(cabecalhoMesa, '7');
+    assert.equal(tela.elemento('mp-mesa-escolhida').textContent, 'Mesa selecionada: 12');
   });
 
   it('aplica preco_pedido, promoção e preco_venda pela regra do ERP', () => {

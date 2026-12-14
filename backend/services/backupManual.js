@@ -1,11 +1,14 @@
 const fs = require("fs");
 const path = require("path");
 const zlib = require("zlib");
-const sqlite3 = require("sqlite3").verbose();
 const {
   exigirCaminhosBackup,
-  exigirRestauracaoBanco
+  exigirRestauracaoBanco,
+  instalarBlindagemErroNativoSqlite3
 } = require("../lib/sqliteOfficialGuard");
+const sqlite3Bruto = require("sqlite3");
+instalarBlindagemErroNativoSqlite3(sqlite3Bruto);
+const sqlite3 = sqlite3Bruto.verbose();
 
 function formatarDataArquivo() {
   const agora = new Date();

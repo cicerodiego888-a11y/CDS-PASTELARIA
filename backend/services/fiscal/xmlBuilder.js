@@ -7,7 +7,9 @@ const {
   padLeft,
   round2,
   sha1Hex,
-  xmlEscape
+  xmlEscape,
+  normalizarUfSigla,
+  erroUfInvalida
 } = require('./utils');
 
 const { extrairNomeEmpresaDoCertificado } = require('./certificateService');
@@ -688,10 +690,11 @@ function buildNfceXml({ config, venda, itens, numero }) {
         'JUAZEIRO DO NORTE'
       ).trim(),
 
-      UF: String(
-        config.uf ||
-        'CE'
-      ).trim(),
+      UF: (() => {
+        const uf = normalizarUfSigla(config.uf || 'CE');
+        if (!uf) throw erroUfInvalida(config.uf);
+        return uf;
+      })(),
 
       CEP: String(
         config.cep ||

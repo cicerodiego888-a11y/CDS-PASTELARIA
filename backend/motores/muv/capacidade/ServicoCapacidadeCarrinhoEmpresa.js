@@ -19,6 +19,7 @@ const {
 } = require('../../../services/empresas/ContextoEmpresaOperacionalService');
 const {
   selecionarEmpresaCapacidade,
+  selecionarEmpresaManual,
   CODIGOS_BLOQUEIO
 } = require('./selecionarEmpresaCapacidade');
 
@@ -255,7 +256,17 @@ async function avaliarCapacidadeCarrinho(entrada = {}, deps = {}) {
       : deps.empresaOperacionalId
   });
 
-  if (matrizRes.codigo === 'MATRIZ_AMBIGUA') {
+  // PDV MULTIEMPRESA — seleção manual do operador: a empresa escolhida é a
+  // autoridade da venda; a capacidade valida sem substituir a escolha e sem
+  // dividir o carrinho. Os gates de matriz (ordenação da seleção automática)
+  // não se aplicam: uma filial manualmente escolhida pode vender.
+  const empresaManualIdBruta = entrada.empresaManualId;
+  const empresaManualId = empresaManualIdBruta != null && empresaManualIdBruta !== ''
+    ? Number(empresaManualIdBruta)
+    : null;
+  const selecaoManual = Number.isInteger(empresaManualId) && empresaManualId > 0;
+
+  if (!selecaoManual && matrizRes.codigo === 'MATRIZ_AMBIGUA') {
     const bloqueio = {
       codigo: CODIGOS_BLOQUEIO.MATRIZ_AMBIGUA,
       mensagem: 'Mais de uma matriz ativa (CNPJ 0001) sem desempate configurado — seleção automática bloqueada.'
@@ -271,13 +282,17 @@ async function avaliarCapacidadeCarrinho(entrada = {}, deps = {}) {
   }
 
   // R04 / PDV-SEL-01: exige matriz real (CNPJ 0001). Não promove filial única a matriz.
+  // Na seleção manual esse gate não se aplica (não há ordenação matriz→filial).
   const origemMatrizOk = matrizRes.origem === 'MATRIZ_CNPJ_0001'
     || matrizRes.origem === 'MATRIZ_EMPRESA_OPERACIONAL_ID';
   if (
-    !matrizRes.empresa
-    || !origemMatrizOk
-    || matrizRes.codigo === 'MATRIZ_AUSENTE'
-    || matrizRes.codigo === 'EMPRESA_AUSENTE'
+    !selecaoManual
+    && (
+      !matrizRes.empresa
+      || !origemMatrizOk
+      || matrizRes.codigo === 'MATRIZ_AUSENTE'
+      || matrizRes.codigo === 'EMPRESA_AUSENTE'
+    )
   ) {
     const bloqueio = {
       codigo: CODIGOS_BLOQUEIO.MATRIZ_AUSENTE,
@@ -293,7 +308,7 @@ async function avaliarCapacidadeCarrinho(entrada = {}, deps = {}) {
     };
   }
 
-  const matrizId = Number(matrizRes.empresa.id);
+  const matrizId = matrizRes.empresa ? Number(matrizRes.empresa.id) : null;
 
   let permitidas = null;
   // Preferir objeto req.user (perfil/role) — ID numérico sozinho não ativa admin operacional.
@@ -658,11 +673,13 @@ async function avaliarCapacidadeCarrinho(entrada = {}, deps = {}) {
     });
   }
 
-  const decisao = selecionarEmpresaCapacidade({
-    matrizId,
-    ordemAvaliacao,
-    porEmpresa
-  });
+  const decisao = selecaoManual
+    ? selecionarEmpresaManual({ empresaId: empresaManualId, porEmpresa })
+    : selecionarEmpresaCapacidade({
+      matrizId,
+      ordemAvaliacao,
+      porEmpresa
+    });
 
   return {
     matrizId,
@@ -670,7 +687,7 @@ async function avaliarCapacidadeCarrinho(entrada = {}, deps = {}) {
     porEmpresa,
     selecionada: decisao.selecionada,
     bloqueio: decisao.bloqueio,
-    meta
+    meta: { ...meta, selecaoManual: selecaoManual || undefined }
   };
 }
 
@@ -678,6 +695,7 @@ module.exports = {
   avaliarCapacidadeCarrinho,
   hashCarrinho,
   selecionarEmpresaCapacidade,
+  selecionarEmpresaManual,
   resolverRequisitoEstoqueItem,
   lerDisponivel,
   lerDisponivelFichaInsumo,

@@ -1,0 +1,27 @@
+{
+ "url": "/pdv/",
+ "webgl": true,
+ "glRenderer": "WebKit WebGL",
+ "docHidden": false,
+ "fabExiste": true,
+ "fallbackDisplay": "none",
+ "slotIndisponivel": false,
+ "slotPronto": true,
+ "canvasExiste": true,
+ "canvasSize": "22x72",
+ "instancias": 1,
+ "renderStats": {
+  "count": 146,
+  "avgMs": 1.84,
+  "perSize": {
+   "22x72": 146
+  }
+ },
+ "vivo": {
+  "interno": "acordado",
+  "ocupado": false
+ },
+ "nfceCanvas": false,
+ "empresaId": "1",
+ "title": "CDS Sistemas - PDV"
+}

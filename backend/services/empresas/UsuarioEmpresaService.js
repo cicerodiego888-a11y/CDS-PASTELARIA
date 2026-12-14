@@ -7,6 +7,16 @@
 'use strict';
 
 const EmpresaService = require('./EmpresaService');
+const { DEFINICOES_EFETIVAS } = require('../usuarios/catalogoPermissoesUsuarios');
+const {
+  quoteSqliteText,
+  executarEmTransacao
+} = require('../SqliteScriptTransaction');
+
+const PERMISSOES_EMPRESA_EFETIVAS = DEFINICOES_EFETIVAS
+  .filter((permissao) => permissao.selecionavel)
+  .map((permissao) => permissao.id);
+const IDS_PERMISSOES_EMPRESA_EFETIVAS = new Set(PERMISSOES_EMPRESA_EFETIVAS);
 
 function erroVinculo(code, message, status, extra = {}) {
   const err = new Error(message);
@@ -89,6 +99,123 @@ function sujeitoAutorizacao(usuarioFonte, opts = {}) {
   return null;
 }
 
+const ABRANGENCIAS_EMPRESA = Object.freeze(['TODAS', 'ESPECIFICAS']);
+
+function normalizarAbrangencia(valor) {
+  const v = String(valor == null ? '' : valor).trim().toUpperCase();
+  return ABRANGENCIAS_EMPRESA.includes(v) ? v : 'ESPECIFICAS';
+}
+
+/**
+ * Hidrata o sujeito com dados de autorização (perfil/role/abrangência).
+ * Sem isso, um {id} numérico seria tratado como operador restrito.
+ */
+async function resolverSujeitoAutorizacao(usuarioFonte, opts = {}) {
+  const uid = resolverUsuarioId(usuarioFonte);
+  let sujeito = sujeitoAutorizacao(usuarioFonte, opts);
+  const precisaHidratar = !sujeito
+    || administradorOperacional(sujeito) === false && sujeito.empresa_abrangencia == null
+    || (sujeito.id == null && uid != null);
+  if (!precisaHidratar && sujeito && sujeito.empresa_abrangencia != null) return sujeito;
+  if (uid == null) return sujeito;
+  try {
+    const db = getDb(opts.db);
+    const row = await dbGet(
+      db,
+      `SELECT id, role, COALESCE(perfil, 'USUARIO') AS perfil,
+              COALESCE(empresa_abrangencia, 'ESPECIFICAS') AS empresa_abrangencia
+       FROM usuarios WHERE id = ? LIMIT 1`,
+      [uid]
+    );
+    if (row) {
+      return {
+        ...(sujeito && typeof sujeito === 'object' ? sujeito : {}),
+        ...row
+      };
+    }
+  } catch (_e) {
+    /* schema sem colunas novas: segue com sujeito atual */
+  }
+  return sujeito;
+}
+
+/**
+ * Abrangência TODAS: usuário opera em todas as empresas ativas (inclusive
+ * futuras), sem depender de vínculo linha a linha. Não é admin operacional:
+ * permissões administrativas continuam exigindo perfil admin.
+ */
+function abrangenciaTodasEmpresas(sujeito) {
+  if (!sujeito || typeof sujeito !== 'object') return false;
+  return normalizarAbrangencia(sujeito.empresa_abrangencia) === 'TODAS';
+}
+
+/**
+ * Escopo de empresas do usuário: TODAS → todas as ativas; ESPECIFICAS →
+ * vínculos ativos; admin operacional → todas (comportamento já existente).
+ */
+async function empresasAutorizadasDoUsuario(usuarioFonte, opts = {}) {
+  const uid = exigirUsuarioId(usuarioFonte);
+  const db = getDb(opts.db);
+  const sujeito = await resolverSujeitoAutorizacao(usuarioFonte, opts);
+
+  if (administradorOperacional(sujeito) || abrangenciaTodasEmpresas(sujeito)) {
+    const ativas = await EmpresaService.listarEmpresas({ ativo: 1 }, { db });
+    return ativas.map((empresa) => Number(empresa.id)).filter((id) => Number.isInteger(id) && id > 0);
+  }
+
+  const rows = await dbAll(
+    db,
+    `SELECT ue.empresa_id AS id
+     FROM usuario_empresas ue
+     INNER JOIN empresas e ON e.id = ue.empresa_id
+     WHERE ue.usuario_id = ?
+       AND COALESCE(ue.ativo, 0) = 1
+       AND COALESCE(e.ativo, 0) = 1`,
+    [uid]
+  );
+  return rows.map((r) => Number(r.id)).filter((id) => Number.isInteger(id) && id > 0);
+}
+
+async function obterAbrangenciaEmpresa(usuarioFonte, opts = {}) {
+  const uid = exigirUsuarioId(usuarioFonte);
+  const db = getDb(opts.db);
+  const row = await dbGet(
+    db,
+    `SELECT COALESCE(empresa_abrangencia, 'ESPECIFICAS') AS empresa_abrangencia
+     FROM usuarios WHERE id = ? LIMIT 1`,
+    [uid]
+  );
+  return {
+    usuario_id: uid,
+    modo: row ? normalizarAbrangencia(row.empresa_abrangencia) : 'ESPECIFICAS'
+  };
+}
+
+/**
+ * Define abrangência. 'ESPECIFICAS' sem nenhum vínculo ativo resulta em
+ * acesso bloqueado (listarEmpresasPermitidas devolve lista vazia) — nunca
+ * autorização implícita.
+ */
+async function definirAbrangenciaEmpresa(usuarioFonte, modo, opts = {}) {
+  const uid = exigirUsuarioId(usuarioFonte);
+  const normalizado = normalizarAbrangencia(modo);
+  const informado = String(modo == null ? '' : modo).trim().toUpperCase();
+  if (!ABRANGENCIAS_EMPRESA.includes(informado)) {
+    throw erroVinculo(
+      'ABRANGENCIA_INVALIDA',
+      "Abrangência deve ser 'TODAS' ou 'ESPECIFICAS'.",
+      400
+    );
+  }
+  const db = getDb(opts.db);
+  await dbRun(
+    db,
+    `UPDATE usuarios SET empresa_abrangencia = ? WHERE id = ?`,
+    [normalizado, uid]
+  );
+  return { usuario_id: uid, modo: normalizado };
+}
+
 async function buscarVinculo(usuarioId, empresaId, opts = {}) {
   const db = getDb(opts.db);
   return dbGet(
@@ -104,6 +231,19 @@ async function usuarioPodeAcessarEmpresa(usuarioId, empresaId, opts = {}) {
   if (!uid || !Number.isInteger(eid) || eid <= 0) return false;
 
   if (administradorOperacional(sujeitoAutorizacao(usuarioId, opts))) {
+    try {
+      const empresa = await EmpresaService.buscarEmpresaPorId(eid, opts);
+      return !!(empresa && empresa.ativo === 1);
+    } catch (err) {
+      if (err && err.code === 'EMPRESA_NAO_ENCONTRADA') return false;
+      throw err;
+    }
+  }
+
+  // Abrangência TODAS (e admin operacional): todas as empresas ativas,
+  // inclusive as cadastradas futuramente — sem vínculo linha a linha.
+  const sujeitoCompleto = await resolverSujeitoAutorizacao(usuarioId, opts);
+  if (administradorOperacional(sujeitoCompleto) || abrangenciaTodasEmpresas(sujeitoCompleto)) {
     try {
       const empresa = await EmpresaService.buscarEmpresaPorId(eid, opts);
       return !!(empresa && empresa.ativo === 1);
@@ -158,7 +298,8 @@ async function listarEmpresasPermitidas(usuarioFonte, opts = {}) {
     try {
       const row = await dbGet(
         db,
-        `SELECT id, role, COALESCE(perfil, 'USUARIO') AS perfil
+        `SELECT id, role, COALESCE(perfil, 'USUARIO') AS perfil,
+                COALESCE(empresa_abrangencia, 'ESPECIFICAS') AS empresa_abrangencia
          FROM usuarios
          WHERE id = ?
          LIMIT 1`,
@@ -170,7 +311,7 @@ async function listarEmpresasPermitidas(usuarioFonte, opts = {}) {
     }
   }
 
-  if (administradorOperacional(sujeito)) {
+  if (administradorOperacional(sujeito) || abrangenciaTodasEmpresas(sujeito)) {
     const ativas = await EmpresaService.listarEmpresas({ ativo: 1 }, { db });
     return ativas.map((empresa) => EmpresaService.dtoContextoEmpresa(empresa));
   }
@@ -387,14 +528,347 @@ async function garantirAcessoEmpresarialMinimo(usuarioFonte, opts = {}) {
     };
   }
 
-  await assegurarVinculosEmpresasAtivas(uid, { db });
+  // Sprint 01 — ESPECÍFICAS sem vínculo NÃO recebe auto-vínculo implícito:
+  // o usuário permanece bloqueado até autorização explícita. TODAS e admin
+  // já retornam lista cheia acima, então o heal legado foi removido.
   empresas = await listarEmpresasPermitidas(sujeito, { db, user: sujeito });
   return {
     usuario_id: uid,
     admin_operacional: false,
-    healed: true,
+    healed: false,
     empresas
   };
+}
+
+/* ------------------------------------------------------------------ */
+/* Permissões operacionais por empresa (usuario_empresa_permissoes)    */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Lista as permissões configuradas para (usuario, empresa).
+ * Retorna mapa permissao -> permitido (1|0). Sem linhas = herda o global.
+ */
+async function listarPermissoesEmpresa(usuarioFonte, empresaFonte, opts = {}) {
+  const uid = exigirUsuarioId(usuarioFonte);
+  const { resolverEmpresaId } = require('../fiscalNaoFiscal/empresaContexto');
+  const eid = resolverEmpresaId(empresaFonte);
+  if (eid == null) {
+    throw erroVinculo('EMPRESA_ID_OBRIGATORIO', 'empresaId é obrigatório.', 400);
+  }
+  const db = getDb(opts.db);
+  await EmpresaService.buscarEmpresaPorId(eid, opts);
+  await exigirEmpresaAutorizada(usuarioFonte, eid, opts);
+  const rows = await dbAll(
+    db,
+    `SELECT permissao, permitido FROM usuario_empresa_permissoes
+     WHERE usuario_id = ? AND empresa_id = ?`,
+    [uid, eid]
+  );
+  const mapa = {};
+  for (const r of rows) mapa[String(r.permissao)] = Number(r.permitido) === 1 ? 1 : 0;
+  return { usuario_id: uid, empresa_id: eid, permissoes: mapa };
+}
+
+/**
+ * Define uma permissão operacional do usuário dentro de uma empresa.
+ * Upsert em usuario_empresa_permissoes — não toca usuario_permissoes global.
+ */
+async function definirPermissaoEmpresa(usuarioFonte, empresaFonte, permissao, permitido, opts = {}) {
+  const uid = exigirUsuarioId(usuarioFonte);
+  const { resolverEmpresaId } = require('../fiscalNaoFiscal/empresaContexto');
+  const eid = resolverEmpresaId(empresaFonte);
+  const nome = String(permissao || '').trim();
+  if (eid == null || !nome) {
+    throw erroVinculo('PARAMETRO_OBRIGATORIO', 'empresaId e permissao são obrigatórios.', 400);
+  }
+  if (!IDS_PERMISSOES_EMPRESA_EFETIVAS.has(nome)) {
+    throw erroVinculo(
+      'PERMISSAO_EMPRESA_DESCONHECIDA',
+      `Permissão empresarial desconhecida: ${nome}.`,
+      400
+    );
+  }
+  const db = getDb(opts.db);
+  await EmpresaService.buscarEmpresaPorId(eid, opts);
+  await exigirEmpresaAutorizada(usuarioFonte, eid, opts);
+  if (permitido !== 0 && permitido !== 1 &&
+      permitido !== false && permitido !== true) {
+    throw erroVinculo(
+      'PERMISSAO_EMPRESA_VALOR_INVALIDO',
+      'permitido deve ser 0, 1, false ou true.',
+      400
+    );
+  }
+  const valor = permitido === 0 || permitido === false ? 0 : 1;
+  await dbRun(
+    db,
+    `INSERT INTO usuario_empresa_permissoes (usuario_id, empresa_id, permissao, permitido, created_at, updated_at)
+     VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+     ON CONFLICT(usuario_id, empresa_id, permissao)
+     DO UPDATE SET permitido = excluded.permitido, updated_at = CURRENT_TIMESTAMP`,
+    [uid, eid, nome, valor]
+  );
+  return { usuario_id: uid, empresa_id: eid, permissao: nome, permitido: valor };
+}
+
+function normalizarEstadosPermissoesEmpresa(estados) {
+  if (!Array.isArray(estados)) {
+    throw erroVinculo(
+      'PERMISSOES_EMPRESA_INVALIDAS',
+      'A lista de permissões empresariais deve ser um array.',
+      400
+    );
+  }
+
+  const porId = new Map();
+  for (const item of estados) {
+    const permissao = item && typeof item.permissao === 'string'
+      ? item.permissao.trim()
+      : '';
+    const estado = item && typeof item.estado === 'string'
+      ? item.estado.trim().toUpperCase()
+      : '';
+    if (!IDS_PERMISSOES_EMPRESA_EFETIVAS.has(permissao)) {
+      throw erroVinculo(
+        'PERMISSAO_EMPRESA_DESCONHECIDA',
+        `Permissão empresarial não integrada ou desconhecida: ${permissao || '(vazia)'}.`,
+        400
+      );
+    }
+    if (porId.has(permissao)) {
+      throw erroVinculo(
+        'PERMISSAO_EMPRESA_DUPLICADA',
+        `A permissão empresarial ${permissao} foi informada mais de uma vez.`,
+        400
+      );
+    }
+    if (!['HERDAR', 'PERMITIR', 'NEGAR'].includes(estado)) {
+      throw erroVinculo(
+        'ESTADO_PERMISSAO_EMPRESA_INVALIDO',
+        `Estado inválido para a permissão empresarial ${permissao}.`,
+        400
+      );
+    }
+    porId.set(permissao, estado);
+  }
+
+  if (porId.size !== PERMISSOES_EMPRESA_EFETIVAS.length) {
+    throw erroVinculo(
+      'PERMISSOES_EMPRESA_INCOMPLETAS',
+      'É necessário informar HERDAR, PERMITIR ou NEGAR para todas as permissões efetivas.',
+      400
+    );
+  }
+  return PERMISSOES_EMPRESA_EFETIVAS.map((permissao) => ({
+    permissao,
+    estado: porId.get(permissao)
+  }));
+}
+
+/**
+ * Substitui atomicamente os overrides efetivos de uma empresa.
+ * HERDAR remove a linha; PERMITIR e NEGAR gravam o valor explícito.
+ */
+async function definirPermissoesEmpresa(usuarioFonte, empresaFonte, estados, opts = {}) {
+  const uid = exigirUsuarioId(usuarioFonte);
+  const { resolverEmpresaId } = require('../fiscalNaoFiscal/empresaContexto');
+  const eid = resolverEmpresaId(empresaFonte);
+  if (eid == null) {
+    throw erroVinculo('EMPRESA_ID_OBRIGATORIO', 'empresaId é obrigatório.', 400);
+  }
+  const normalizados = normalizarEstadosPermissoesEmpresa(estados);
+  const db = getDb(opts.db);
+  await EmpresaService.buscarEmpresaPorId(eid, opts);
+  await exigirEmpresaAutorizada(usuarioFonte, eid, opts);
+
+  await executarEmTransacao(db, async (connection) => {
+    await new Promise((resolve, reject) => {
+      connection.run(
+        `DELETE FROM usuario_empresa_permissoes
+         WHERE usuario_id = ? AND empresa_id = ? AND permissao IN (${PERMISSOES_EMPRESA_EFETIVAS.map(() => '?').join(', ')})`,
+        [uid, eid, ...PERMISSOES_EMPRESA_EFETIVAS],
+        (error) => (error ? reject(error) : resolve())
+      );
+    });
+    for (const item of normalizados) {
+      if (item.estado === 'HERDAR') continue;
+      await new Promise((resolve, reject) => {
+        connection.run(
+          `INSERT INTO usuario_empresa_permissoes
+            (usuario_id, empresa_id, permissao, permitido, created_at, updated_at)
+           VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+          [uid, eid, item.permissao, item.estado === 'PERMITIR' ? 1 : 0],
+          (error) => (error ? reject(error) : resolve())
+        );
+      });
+    }
+  });
+  const explicitas = normalizados.filter((item) => item.estado !== 'HERDAR');
+  return {
+    usuario_id: uid,
+    empresa_id: eid,
+    gravadas: explicitas.length,
+    herdadas: normalizados.length - explicitas.length
+  };
+}
+
+function normalizarLotePermissoesEmpresa(lote) {
+  if (!Array.isArray(lote) || lote.length === 0) {
+    throw erroVinculo(
+      'LOTE_PERMISSOES_EMPRESA_INVALIDO',
+      'O lote de permissões empresariais deve conter pelo menos uma empresa.',
+      400
+    );
+  }
+  const empresas = new Map();
+  for (const item of lote) {
+    const empresaId = Number(item && item.empresaId);
+    if (!Number.isSafeInteger(empresaId) || empresaId <= 0) {
+      throw erroVinculo(
+        'EMPRESA_ID_OBRIGATORIO',
+        'Todo item do lote deve possuir uma empresaId válida.',
+        400
+      );
+    }
+    if (empresas.has(empresaId)) {
+      throw erroVinculo(
+        'EMPRESA_DUPLICADA_LOTE',
+        `A empresa ${empresaId} foi informada mais de uma vez.`,
+        400
+      );
+    }
+    empresas.set(empresaId, normalizarEstadosPermissoesEmpresa(item.permissoes));
+  }
+  return [...empresas].map(([empresaId, estados]) => ({ empresaId, estados }));
+}
+
+/**
+ * Aplica todas as empresas de um lote em uma única transação própria.
+ * A validação de empresa/contexto ocorre antes da transação; os DELETE/INSERT
+ * executados pela conexão dedicada formam uma única unidade de atomicidade.
+ */
+async function definirLotePermissoesEmpresa(usuarioFonte, lote, opts = {}) {
+  const uid = exigirUsuarioId(usuarioFonte);
+  const normalizado = normalizarLotePermissoesEmpresa(lote);
+  const db = getDb(opts.db);
+
+  for (const item of normalizado) {
+    await EmpresaService.buscarEmpresaPorId(item.empresaId, opts);
+    await exigirEmpresaAutorizada(usuarioFonte, item.empresaId, opts);
+  }
+
+  await executarEmTransacao(db, async (connection) => {
+    for (const item of normalizado) {
+      await new Promise((resolve, reject) => {
+        connection.run(
+          `DELETE FROM usuario_empresa_permissoes
+           WHERE usuario_id = ? AND empresa_id = ? AND permissao IN (${PERMISSOES_EMPRESA_EFETIVAS.map(() => '?').join(', ')})`,
+          [uid, item.empresaId, ...PERMISSOES_EMPRESA_EFETIVAS],
+          (error) => (error ? reject(error) : resolve())
+        );
+      });
+      for (const estado of item.estados) {
+        if (estado.estado === 'HERDAR') continue;
+        await new Promise((resolve, reject) => {
+          connection.run(
+            `INSERT INTO usuario_empresa_permissoes
+              (usuario_id, empresa_id, permissao, permitido, created_at, updated_at)
+             VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+            [uid, item.empresaId, estado.permissao, estado.estado === 'PERMITIR' ? 1 : 0],
+            (error) => (error ? reject(error) : resolve())
+          );
+        });
+      }
+    }
+  });
+
+  return {
+    usuario_id: uid,
+    empresas: normalizado.map((item) => item.empresaId),
+    gravadas: true
+  };
+}
+
+/**
+ * Resolve permissão operacional no contexto de uma empresa.
+ * Ordem: admin operacional → sempre; linha explícita em
+ * usuario_empresa_permissoes → seu valor; sem linha → fallback ao
+ * usuario_permissoes global (compatibilidade com o modelo anterior).
+ */
+async function usuarioTemPermissaoEmpresa(usuarioFonte, empresaFonte, permissao, opts = {}) {
+  const nome = String(permissao || '').trim();
+  if (!nome) return false;
+  const uid = resolverUsuarioId(usuarioFonte);
+  const { resolverEmpresaId } = require('../fiscalNaoFiscal/empresaContexto');
+  const eid = resolverEmpresaId(empresaFonte);
+  if (uid == null || eid == null) return false;
+
+  const sujeito = await resolverSujeitoAutorizacao(usuarioFonte, opts);
+  if (administradorOperacional(sujeito)) return true;
+
+  const db = getDb(opts.db);
+  const escopada = await dbGet(
+    db,
+    `SELECT permitido FROM usuario_empresa_permissoes
+     WHERE usuario_id = ? AND empresa_id = ? AND permissao = ? LIMIT 1`,
+    [uid, eid, nome]
+  );
+  if (escopada) return Number(escopada.permitido) === 1;
+
+  const global = await dbGet(
+    db,
+    `SELECT permitido FROM usuario_permissoes
+     WHERE usuario_id = ? AND permissao = ? LIMIT 1`,
+    [uid, nome]
+  );
+  return !!(global && Number(global.permitido) === 1);
+}
+
+/**
+ * Resolve o conjunto de empresas autorizadas para CONSULTA consolidada
+ * (históricos, listagens). Fonte: listarEmpresasPermitidas — abrangência
+ * TODAS/ESPECÍFICAS da Sprint 01 + vínculos ativos.
+ *
+ * req.query.empresa_id:
+ *   ausente/vazio → apenas a empresa do contexto (req.empresaId), se autorizada;
+ *   'todas'/'todos'/'all' → todas as empresas autorizadas do usuário;
+ *   <id> → somente essa empresa, validada contra a abrangência.
+ *
+ * Nunca retorna empresa fora da abrangência; empresa inválida/não autorizada
+ * lança erro 403. Lista vazia = nenhuma empresa autorizada (rota deve
+ * responder vazio, nunca "todas do banco").
+ */
+async function resolverEmpresasParaConsulta(req, opts = {}) {
+  const db = opts.db || (req && req.db) || getDb(opts.db);
+  const usuarioFonte = (req && req.user) || opts.user || opts.usuarioFonte;
+  const permitidas = await listarEmpresasPermitidas(usuarioFonte, { db, user: usuarioFonte });
+  const idsPermitidos = new Set(
+    permitidas
+      .map((e) => Number(e && e.id))
+      .filter((n) => Number.isInteger(n) && n > 0)
+  );
+
+  const bruto = req && req.query ? req.query.empresa_id : undefined;
+  if (bruto == null || String(bruto).trim() === '') {
+    const ctx = Number(req && req.empresaId);
+    return idsPermitidos.has(ctx) ? [ctx] : [];
+  }
+
+  const s = String(bruto).trim().toLowerCase();
+  if (s === 'todas' || s === 'todos' || s === 'all' || s === '*') {
+    return [...idsPermitidos];
+  }
+
+  const id = Number(bruto);
+  if (!Number.isInteger(id) || id <= 0 || !idsPermitidos.has(id)) {
+    throw erroVinculo(
+      'EMPRESA_NAO_AUTORIZADA',
+      'Empresa não autorizada para esta consulta.',
+      403,
+      { empresa_id: Number.isInteger(id) ? id : bruto }
+    );
+  }
+  return [id];
 }
 
 module.exports = {
@@ -409,5 +883,18 @@ module.exports = {
   inativarVinculo,
   buscarVinculo,
   assegurarVinculosEmpresasAtivas,
-  garantirAcessoEmpresarialMinimo
+  garantirAcessoEmpresarialMinimo,
+  ABRANGENCIAS_EMPRESA,
+  normalizarAbrangencia,
+  abrangenciaTodasEmpresas,
+  empresasAutorizadasDoUsuario,
+  obterAbrangenciaEmpresa,
+  definirAbrangenciaEmpresa,
+  listarPermissoesEmpresa,
+  definirPermissaoEmpresa,
+  definirPermissoesEmpresa,
+  definirLotePermissoesEmpresa,
+  normalizarLotePermissoesEmpresa,
+  usuarioTemPermissaoEmpresa,
+  resolverEmpresasParaConsulta
 };

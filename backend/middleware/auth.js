@@ -15,6 +15,28 @@ const JWT_SECRET = getJwtSecret();
 const PERMISSOES_DISPONIVEIS = [
   'pdv',
   'vendas',
+  'pedidos_visualizar',
+  'mesas_acessar',
+  'pedidos_enviar_cozinha',
+  'cozinha_visualizar',
+  'cozinha_iniciar_preparacao',
+  'cozinha_marcar_pronto',
+  'cozinha_confirmar_retirada',
+  'pedidos_criar',
+  'pedidos_editar',
+  'pedidos_cancelar',
+  'mesas_abrir_atendimento',
+  'mesas_encerrar_atendimento',
+  'mesas_transferir_atendimento',
+  'mesas_administrar',
+  'cozinha_voltar_aguardando',
+  'cozinha_concluir_preparacao',
+  'cozinha_cancelar_item',
+  'cozinha_cancelar_rodada',
+  'cozinha_gerenciar_turno',
+  'cozinha_gerenciar_configuracoes',
+  'cozinha_gerenciar_estrutura',
+  'cozinha_gerenciar_impressao',
   'produtos',
   'clientes',
   'compras',
@@ -25,6 +47,10 @@ const PERMISSOES_DISPONIVEIS = [
   'sangria_caixa',
   'suprimento_caixa',
   'fechar_caixa',
+  // Sprint 03 — fechamento individual: permissões específicas de caixa de terceiros
+  'consultar_caixa_terceiros',
+  'fechar_caixa_terceiros',
+  'fechar_caixa_excepcional',
   'fiscal',
   'configuracoes',
   'usuarios',
@@ -51,9 +77,45 @@ const PERMISSOES_DISPONIVEIS = [
   'nfe_acoes_lote'
 ];
 
+const CDS_TOKEN_COOKIE = 'cds_token';
+
+function lerCookie(req, nome) {
+  const bruto = String(req.headers.cookie || '');
+  if (!bruto) return null;
+  const partes = bruto.split(';');
+  for (let i = 0; i < partes.length; i += 1) {
+    const parte = partes[i];
+    const sep = parte.indexOf('=');
+    if (sep <= 0) continue;
+    const chave = parte.slice(0, sep).trim();
+    if (chave !== nome) continue;
+    const valor = parte.slice(sep + 1).trim();
+    try {
+      return decodeURIComponent(valor);
+    } catch (_e) {
+      return valor;
+    }
+  }
+  return null;
+}
+
+function cabecalhoSetCookieToken(token) {
+  return `${CDS_TOKEN_COOKIE}=${encodeURIComponent(String(token || ''))}; Path=/; SameSite=Lax; Max-Age=${8 * 60 * 60}`;
+}
+
+function cabecalhoClearCookieToken() {
+  return `${CDS_TOKEN_COOKIE}=; Path=/; SameSite=Lax; Max-Age=0`;
+}
+
 function extrairToken(req) {
   const authHeader = req.headers['authorization'];
-  return authHeader && authHeader.split(' ')[1];
+  const bearer = authHeader && authHeader.split(' ')[1];
+  if (bearer) return bearer;
+  // Navegação HTML não envia Authorization; cookie cobre o GET das páginas protegidas.
+  if (!isApiRequest(req)) {
+    return lerCookie(req, CDS_TOKEN_COOKIE);
+  }
+  return null;
 }
 
 function isApiRequest(req) {
@@ -178,6 +240,32 @@ function verificarPermissaoEspecifica(nomeDaPermissao) {
   };
 }
 
+function verificarQualquerPermissaoEspecifica(nomesDasPermissoes) {
+  const nomes = Array.isArray(nomesDasPermissoes) ? nomesDasPermissoes : [];
+  return (req, res, next) => {
+    verificarToken(req, res, () => {
+      const perfil = String(req.user?.perfil || '').trim().toUpperCase();
+      if (
+        req.user?.role === 'admin' ||
+        req.user?.role === 'supervisor' ||
+        ['SUPER_ADMIN', 'ADMIN'].includes(perfil)
+      ) {
+        return next();
+      }
+      buscarPermissoesUsuario(req.user?.id, (err, permissoes) => {
+        if (err) return res.status(500).json({ error: 'Erro ao verificar permissões' });
+        if (Array.isArray(permissoes) && nomes.some((nome) => permissoes.includes(nome))) {
+          return next();
+        }
+        return res.status(403).json({
+          error: 'Acesso restrito: nenhuma das permissões operacionais necessárias foi concedida.',
+          code: 'PERMISSAO_INSUFICIENTE'
+        });
+      });
+    });
+  };
+}
+
 function exigirDiagnosticoCentral(req, res, next) {
   verificarToken(req, res, () => {
     db.get(
@@ -223,11 +311,15 @@ function exigirPerfilAjusteEstoque() {
 module.exports = {
   JWT_SECRET,
   PERMISSOES_DISPONIVEIS,
+  CDS_TOKEN_COOKIE,
+  cabecalhoSetCookieToken,
+  cabecalhoClearCookieToken,
   extrairToken,
   verificarToken,
   exigirAdmin,
   exigirSuperAdmin,
   verificarPermissaoEspecifica,
+  verificarQualquerPermissaoEspecifica,
   exigirPerfilAjusteEstoque,
   exigirDiagnosticoCentral,
   buscarPermissoesUsuario

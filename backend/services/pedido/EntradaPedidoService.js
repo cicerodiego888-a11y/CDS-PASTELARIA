@@ -21,13 +21,14 @@ const CanalVendaEmpresaService = require('../vendas/CanalVendaEmpresaService');
 
 const CanalOrigem = Object.freeze({
   EQUIPE: 'EQUIPE',
+  MOBILE: 'MOBILE',
   BALCAO: 'BALCAO',
   MESA: 'MESA',
   CARDAPIO_WEB: 'CARDAPIO_WEB'
 });
 
 // Somente canais com adaptador existente. Os demais fazem parte do contrato, mas permanecem desabilitados.
-const CANAIS_HABILITADOS = Object.freeze([CanalOrigem.EQUIPE]);
+const CANAIS_HABILITADOS = Object.freeze([CanalOrigem.EQUIPE, CanalOrigem.MOBILE]);
 
 function erro(mensagem, statusCode, codigo) {
   const err = new Error(mensagem);

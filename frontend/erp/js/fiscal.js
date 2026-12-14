@@ -1,5 +1,64 @@
 let fiscalNotasCache = [];
 let verTodasNotasFiscais = false;
+let empresaFiltroNfce = 'todas';
+let empresasFiltroNfce = null;
+let empresasFiltroNfceCarregando = false;
+
+function rotuloEmpresaFiltroNfce(emp) {
+    const nome = emp && (emp.nome_fantasia || emp.razao_social) ? String(emp.nome_fantasia || emp.razao_social).trim() : '';
+    const tipo = String((emp && emp.tipo_empresa) || '').toUpperCase();
+    const sufixo = tipo === 'MATRIZ' ? 'Matriz' : (tipo === 'FILIAL' ? 'Filial' : '');
+    const base = nome || ('Empresa #' + (emp && emp.id));
+    return sufixo ? `${base} (${sufixo})` : base;
+}
+
+function opcoesSeletorEmpresaFiltroNfce() {
+    const atual = String(empresaFiltroNfce);
+    const lista = Array.isArray(empresasFiltroNfce) ? empresasFiltroNfce : [];
+    const opts = [`<option value="todas"${atual === 'todas' ? ' selected' : ''}>TODAS AS EMPRESAS AUTORIZADAS</option>`];
+    for (const emp of lista) {
+        const id = Number(emp && emp.id);
+        if (!Number.isInteger(id) || id <= 0) continue;
+        opts.push(`<option value="${id}"${atual === String(id) ? ' selected' : ''}>${String(rotuloEmpresaFiltroNfce(emp)).replace(/"/g, '&quot;')}</option>`);
+    }
+    return opts.join('');
+}
+
+function garantirEmpresasFiltroNfce() {
+    if (empresasFiltroNfce || empresasFiltroNfceCarregando) return;
+    empresasFiltroNfceCarregando = true;
+    $.ajax({ url: `${API_URL}/empresas/contexto/disponiveis`, method: 'GET' })
+        .done(function (lista) {
+            empresasFiltroNfce = Array.isArray(lista) ? lista : [];
+        })
+        .fail(function () {
+            empresasFiltroNfce = [];
+        })
+        .always(function () {
+            empresasFiltroNfceCarregando = false;
+            const sel = document.getElementById('filtroEmpresaNfce');
+            if (sel) sel.innerHTML = opcoesSeletorEmpresaFiltroNfce();
+        });
+}
+
+function aoTrocarEmpresaNfce(valor) {
+    empresaFiltroNfce = String(valor || 'todas');
+    carregarFiscalNotas();
+}
+
+function empresaIdContextoAtualNfce() {
+    if (window.CdsEmpresaContexto && typeof CdsEmpresaContexto.lerEmpresaId === 'function') {
+        const id = Number(CdsEmpresaContexto.lerEmpresaId());
+        if (Number.isInteger(id) && id > 0) return id;
+    }
+    return null;
+}
+
+function notaPertenceEmpresaContexto(nota) {
+    const ctx = empresaIdContextoAtualNfce();
+    const emp = nota && nota.empresa_id != null ? Number(nota.empresa_id) : null;
+    return ctx != null && emp != null && ctx === emp;
+}
 
 // Função para formatar data/hora no fuso do Brasil
 function formatarDataHoraBrasil(data) {
@@ -64,7 +123,7 @@ function renderFiscal() {
                 <div class="tab-content">
                     <div class="tab-pane fade show active" id="fiscal-notas-tab">
                         <div class="row g-2 mb-3 align-items-end">
-                            <div class="col-md-3">
+                            <div class="col-md-2">
                                 <input type="text" id="fiscalBuscaNota" class="form-control" placeholder="Buscar por chave, venda ou protocolo" oninput="renderTabelaFiscalNotas()">
                             </div>
                             <div class="col-md-2">
@@ -78,6 +137,11 @@ function renderFiscal() {
                                 </select>
                             </div>
                             <div class="col-md-2">
+                                <select id="filtroEmpresaNfce" class="form-select" title="Empresa emitente" onchange="aoTrocarEmpresaNfce(this.value)">
+                                    ${opcoesSeletorEmpresaFiltroNfce()}
+                                </select>
+                            </div>
+                            <div class="col-md-2">
                                 <label class="form-label small mb-0 text-muted">Data inicial</label>
                                 <input type="date" id="fiscalFiltroDataInicio" class="form-control form-control-sm" onchange="renderTabelaFiscalNotas()">
                             </div>
@@ -85,8 +149,8 @@ function renderFiscal() {
                                 <label class="form-label small mb-0 text-muted">Data final</label>
                                 <input type="date" id="fiscalFiltroDataFim" class="form-control form-control-sm" onchange="renderTabelaFiscalNotas()">
                             </div>
-                            <div class="col-md-2">
-                                <button class="btn btn-primary w-100" onclick="carregarFiscalNotas()">
+                            <div class="col-md-1">
+                                <button class="btn btn-primary btn-sm w-100" onclick="carregarFiscalNotas()">
                                     <i class="fas fa-rotate-right"></i> Atualizar
                                 </button>
                             </div>
@@ -129,6 +193,7 @@ function renderFiscal() {
     `;
 
     $('#page-content').html(html);
+    garantirEmpresasFiltroNfce();
 }
 
 function getFiscalField(label, id, value = '', help = '', type = 'text', onblur = '', oninput = '') {
@@ -482,9 +547,9 @@ function uploadCertificadoFiscal() {
 }
 
 function carregarFiscalNotas() {
-    let url = `${API_URL}/fiscal/notas`;
+    let url = `${API_URL}/fiscal/notas?empresa_id=${encodeURIComponent(empresaFiltroNfce)}`;
     if (verTodasNotasFiscais) {
-        url += '?todas=1';
+        url += '&todas=1';
     }
     $.ajax({
         url: url,
@@ -563,6 +628,7 @@ function renderTabelaFiscalNotas() {
                     <tr>
                         <th>ID</th>
                         <th>Venda</th>
+                        <th>Empresa emitente</th>
                         <th>Situação</th>
                         <th>Chave</th>
                         <th>Protocolo</th>
@@ -575,6 +641,7 @@ function renderTabelaFiscalNotas() {
                         <tr>
                             <td>${n.id}</td>
                             <td>${n.venda_codigo || n.venda_id || '-'}</td>
+                            <td>${escapeHtmlFiscal(n.empresa_nome || n.empresa_razao_social || (n.empresa_id ? ('#' + n.empresa_id) : '-'))}${n.empresa_cnpj ? `<br><small class="text-muted">${escapeHtmlFiscal(n.empresa_cnpj)}</small>` : ''}</td>
                             <td><span class="badge ${getBadgeFiscalClass(n.status)}">${({
                                 cancelamento_em_andamento: 'Cancelamento em andamento',
                                 cancelamento_desconhecido: 'Resultado desconhecido — aguardando reconciliação',
@@ -588,7 +655,7 @@ function renderTabelaFiscalNotas() {
                                     <i class="fas fa-eye"></i>
                                 </button>
 
-                                ${String(n.status || '').toLowerCase().includes('autoriz') || ['cancelamento_rejeitado', 'cancelamento_falha_pre_envio'].includes(String(n.status || '').toLowerCase()) ? `
+                                ${notaPertenceEmpresaContexto(n) && (String(n.status || '').toLowerCase().includes('autoriz') || ['cancelamento_rejeitado', 'cancelamento_falha_pre_envio'].includes(String(n.status || '').toLowerCase())) ? `
                                     <button class="btn btn-sm btn-danger ms-1" onclick="cancelarNfce(${n.id})" title="Cancelar NFC-e">
                                         <i class="fas fa-ban"></i>
                                     </button>
@@ -597,7 +664,7 @@ function renderTabelaFiscalNotas() {
                         </tr>
                     `).join('') : `
                         <tr>
-                            <td colspan="7" class="text-center text-muted">Nenhuma NFC-e encontrada.</td>
+                            <td colspan="8" class="text-center text-muted">Nenhuma NFC-e encontrada.</td>
                         </tr>
                     `}
                 </tbody>
@@ -624,9 +691,17 @@ function getBadgeFiscalClass(status) {
     return 'bg-secondary';
 }
 
+function escapeHtmlFiscal(s) {
+    return String(s == null ? '' : s)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
+
 function verDetalheFiscal(id) {
     $.ajax({
-        url: `${API_URL}/fiscal/notas/${id}`,
+        url: `${API_URL}/fiscal/notas/${id}?empresa_id=${encodeURIComponent(empresaFiltroNfce)}`,
         method: 'GET',
         success: function(nota) {
             const modalHtml = `

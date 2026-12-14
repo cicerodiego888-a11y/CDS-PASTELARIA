@@ -64,7 +64,11 @@ describe('Sprint 3.9 — módulos e invisibilidade', () => {
 
   after(() => {
     try {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
+      try {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      } catch (_) {
+        // O banco temporário pode permanecer aberto até o encerramento do processo.
+      }
     } catch { /* ignore */ }
     delete process.env.DB_DIR;
     delete require.cache[require.resolve('../../backend/services/configuracaoService')];
@@ -129,13 +133,12 @@ describe('Sprint 3.9 — módulos e invisibilidade', () => {
 
     configService.saveConfig({
       tipoImplantacao: 'ERP_FISCAL',
-      modoOperacao: 'LOCAL',
-      habilitar_faturamento: false,
-      modulo_pdv: false,
-      modulo_pedidos: false,
-      modulo_nfe: false,
-      modulo_nfce: true
+      modoOperacao: 'LOCAL'
     });
+    configService.aplicarPlanoMudancaModulo('habilitar_expedicao', false, true);
+    configService.aplicarPlanoMudancaModulo('modulo_pdv', false, true);
+    configService.aplicarPlanoMudancaModulo('modulo_nfe', false, true);
+    configService.aplicarPlanoMudancaModulo('modulo_nfce', true, true);
 
     assert.equal(configService.recursoHabilitado('pdv'), false);
     assert.equal(configService.recursoHabilitado('historicoVendas'), false);
@@ -190,12 +193,26 @@ describe('Sprint 3.9 — módulos e invisibilidade', () => {
 
 describe('Sprint 3.9 — Licenciamento CDS + QR', () => {
   it('serviço gera aviso e QR sem imagens estáticas', async () => {
-    const lic = require('../../backend/services/licenciamentoCdsService');
-    const qr = await lic.gerarQrDataUrl('chave-pix-teste@cds.com');
-    assert.ok(qr && qr.startsWith('data:image/png;base64,'));
-    const msg = lic.montarMensagem('Sua assinatura do CDS Sistemas expira em {dias} dias.', 3);
-    assert.equal(msg, 'Sua assinatura do CDS Sistemas expira em 3 dias.');
-    assert.ok(lic.obterAvisoRenovacaoLogin);
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cds-s39-qr-'));
+    const dbDirAnterior = process.env.DB_DIR;
+    process.env.DB_DIR = tmpDir;
+    delete process.env.CDS_ALLOW_OFFICIAL_DB;
+    try {
+      const lic = require('../../backend/services/licenciamentoCdsService');
+      const qr = await lic.gerarQrDataUrl('chave-pix-teste@cds.com');
+      assert.ok(qr && qr.startsWith('data:image/png;base64,'));
+      const msg = lic.montarMensagem('Sua assinatura do CDS Sistemas expira em {dias} dias.', 3);
+      assert.equal(msg, 'Sua assinatura do CDS Sistemas expira em 3 dias.');
+      assert.ok(lic.obterAvisoRenovacaoLogin);
+    } finally {
+      if (dbDirAnterior === undefined) delete process.env.DB_DIR;
+      else process.env.DB_DIR = dbDirAnterior;
+      try {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      } catch (_) {
+        // Banco temporário pode permanecer aberto até o encerramento do processo.
+      }
+    }
   });
 
   it('rota pública aviso-renovacao e config SUPER_ADMIN', () => {
@@ -225,9 +242,10 @@ describe('Sprint 3.9 — Licenciamento CDS + QR', () => {
     assert.match(centro, /cfgLicencaMensagem/);
 
     const cfg = fs.readFileSync(path.join(ROOT, 'frontend/erp/js/configuracoes.js'), 'utf8');
+    const centroCatalogo = fs.readFileSync(path.join(ROOT, 'frontend/erp/js/cds-centro-configuracoes.js'), 'utf8');
     assert.match(cfg, /licenca_dias_aviso/);
     assert.match(cfg, /licenca_chave_pix/);
-    assert.match(cfg, /modulo_pdv/);
+    assert.match(centroCatalogo, /modulo_pdv/);
 
     const svc = fs.readFileSync(path.join(ROOT, 'backend/services/configuracaoService.js'), 'utf8');
     assert.match(svc, /licenca_dias_aviso/);

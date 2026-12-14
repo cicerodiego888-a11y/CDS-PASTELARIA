@@ -3,12 +3,27 @@
 const express = require('express');
 const router = express.Router();
 const db = require('../database');
+const { exigirRecurso } = require('../middleware/validarRecursoImplantacao');
 const {
   obterSearchService,
   obterSearchSDK,
   obterKnowledge,
   EVENTOS
 } = require('../motores/mib');
+
+router.use((req, res, next) => {
+  const p = String(req.path || '').toLowerCase();
+  const conhecimento = [
+    '/knowledge',
+    '/graph',
+    '/recommendations',
+    '/similar',
+    '/duplicates',
+    '/cadastro/sugerir',
+    '/miip/enrich'
+  ].some((prefixo) => p === prefixo || p.startsWith(prefixo + '/'));
+  return exigirRecurso(conhecimento ? 'knowledgeCenter' : 'enterpriseSearch')(req, res, next);
+});
 
 function obterKg() {
   return obterKnowledge(db);

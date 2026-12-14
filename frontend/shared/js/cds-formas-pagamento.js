@@ -47,6 +47,21 @@
     return Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
   }
 
+  function arredondarMoeda(valor) {
+    const centavos = Math.round((Number(valor) + Number.EPSILON) * 100);
+    return Number.isFinite(centavos) ? centavos / 100 : 0;
+  }
+
+  function calcularSaldoRestante(totalVenda, pagamentosRegistrados = []) {
+    const totalCentavos = Math.max(0, Math.round((Number(totalVenda) + Number.EPSILON) * 100));
+    const lista = Array.isArray(pagamentosRegistrados) ? pagamentosRegistrados : [];
+    const pagosCentavos = lista.reduce((total, pagamento) => {
+      const centavos = Math.round((Number(pagamento && pagamento.valor) + Number.EPSILON) * 100);
+      return total + (Number.isFinite(centavos) && centavos > 0 ? centavos : 0);
+    }, 0);
+    return arredondarMoeda(Math.max(0, totalCentavos - pagosCentavos) / 100);
+  }
+
   function optionsHtml(selected) {
     const sel = String(selected || 'dinheiro');
     return FORMAS.map((f) =>
@@ -209,7 +224,9 @@
     atualizarResumo,
     montarPayloadPagamento,
     dataPadraoVencimento,
-    fmtMoney
+    fmtMoney,
+    arredondarMoeda,
+    calcularSaldoRestante
   };
 
   global.CdsFormasPagamento = api;

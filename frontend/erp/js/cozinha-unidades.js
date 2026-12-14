@@ -17,6 +17,12 @@
 }(typeof window !== 'undefined' ? window : globalThis, function factory() {
   'use strict';
 
+  function temPermissaoUnidades(permissao) {
+    return typeof globalThis.temPermissaoIndividual === 'function'
+      ? globalThis.temPermissaoIndividual(permissao)
+      : false;
+  }
+
   function escapar(valor) {
     return String(valor == null ? '' : valor)
       .replace(/&/g, '&amp;')
@@ -73,9 +79,9 @@
       <h3 class="mb-1"><i class="fas fa-utensils" aria-hidden="true"></i> Unidades de Cozinha</h3>
       <p class="text-muted mb-0 small">Cadastre e ative/inative unidades operacionais da empresa selecionada.</p>
     </div>
-    <button type="button" class="btn btn-success btn-sm" id="coz-un-btn-nova">
+    ${temPermissaoUnidades('cozinha_gerenciar_estrutura') ? `<button type="button" class="btn btn-success btn-sm" id="coz-un-btn-nova">
       <i class="fas fa-plus" aria-hidden="true"></i> Nova Unidade
-    </button>
+    </button>` : ''}
   </div>
   <div id="coz-un-feedback" class="alert d-none" role="alert"></div>
   <div class="card mb-3 d-none" id="coz-un-form-card">
@@ -127,13 +133,16 @@
       return '<tr><td colspan="5" class="text-center text-muted py-4">Nenhuma unidade cadastrada nesta empresa.</td></tr>';
     }
     return unidades.map((u) => {
+      const podeAdministrar = temPermissaoUnidades('cozinha_gerenciar_estrutura');
       const ativa = u.ativo === true || Number(u.ativo) === 1;
       const badge = ativa
         ? '<span class="badge bg-success">Ativa</span>'
         : '<span class="badge bg-secondary">Inativa</span>';
-      const acao = ativa
+      const acao = !podeAdministrar
+        ? '<span class="text-muted small">Somente leitura</span>'
+        : (ativa
         ? `<button type="button" class="btn btn-sm btn-outline-warning" data-acao="inativar" data-id="${Number(u.id)}">Inativar</button>`
-        : `<button type="button" class="btn btn-sm btn-outline-success" data-acao="ativar" data-id="${Number(u.id)}">Ativar</button>`;
+        : `<button type="button" class="btn btn-sm btn-outline-success" data-acao="ativar" data-id="${Number(u.id)}">Ativar</button>`);
       return `<tr>
         <td>${Number(u.id)}</td>
         <td><code>${escapar(u.codigo)}</code></td>
@@ -215,6 +224,10 @@
     async function salvarNova(ev) {
       if (ev && ev.preventDefault) ev.preventDefault();
       limparFeedback();
+      if (!temPermissaoUnidades('cozinha_gerenciar_estrutura')) {
+        feedback('erro', 'Sem permissão para administrar unidades da Cozinha.');
+        return;
+      }
       if (!temEmpresa(global)) {
         feedback('erro', mensagemEmpresa(global));
         return;
@@ -254,6 +267,10 @@
 
     async function alternarAtivo(id, ativo) {
       limparFeedback();
+      if (!temPermissaoUnidades('cozinha_gerenciar_estrutura')) {
+        feedback('erro', 'Sem permissão para administrar unidades da Cozinha.');
+        return;
+      }
       if (!temEmpresa(global)) {
         feedback('erro', mensagemEmpresa(global));
         return;

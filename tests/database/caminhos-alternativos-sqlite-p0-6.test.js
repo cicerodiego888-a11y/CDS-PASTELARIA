@@ -192,7 +192,7 @@ async function main() {
     mem.close();
   });
 
-  await test('11. Banco temporário válido continua permitido (API backup)', () => {
+  await test('11. Banco temporário válido continua permitido (API backup)', async () => {
     const ok = exigirCaminhosBackup({
       origem: tmpDb,
       destino: path.join(tmpDest, 'ok.db'),

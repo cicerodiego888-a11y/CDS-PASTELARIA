@@ -28,7 +28,7 @@ async function verificarLicenca() {
 
     const agora = new Date();
     licenca.ultima_verificacao = licenca.ultima_verificacao || null;
-    licencaService.registrarExecucao();
+    await licencaService.registrarExecucao();
     licencaService.atualizarUltimaVerificacao(licenca.id);
 
     const dataAlterada = licencaService.verificarDataAlterada(licenca.ultima_execucao);

@@ -446,11 +446,39 @@ async function listarPorMesa(empresaId, mesaId, opts = {}) {
   const camposDespachoSelect = camposDespacho.map((campo) =>
     nomesColunasPedidos.has(campo) ? `p.${campo}` : `NULL AS ${campo}`
   );
+  const temRodadas = await get(db, `
+    SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'cozinha_rodadas'
+  `);
+  const temItensCozinha = await get(db, `
+    SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'cozinha_itens'
+  `);
+  const temRodadaDespacho = nomesColunasPedidos.has('cozinha_despacho_rodada_id');
+  let retiradaSelect = ', NULL AS retirada_estado';
+  if (temRodadas && temItensCozinha) {
+    const filtroRodadaDespacho = temRodadaDespacho
+      ? 'r.id = p.cozinha_despacho_rodada_id OR '
+      : '';
+    retiradaSelect = `, (
+        SELECT r.retirada_estado
+        FROM cozinha_rodadas r
+        WHERE r.empresa_id = p.empresa_id
+          AND (
+            ${filtroRodadaDespacho}
+            r.id IN (
+              SELECT ci.rodada_id FROM cozinha_itens ci
+              WHERE ci.pedido_id = p.id AND ci.empresa_id = p.empresa_id
+            )
+          )
+        ORDER BY CASE WHEN r.retirada_estado = 'RETIRADA' THEN 0 ELSE 1 END, r.id DESC
+        LIMIT 1
+      ) AS retirada_estado`;
+  }
   const rows = await all(db, `
     SELECT p.id, p.codigo, p.status, p.total, p.mesa_atendimento_id,
            ${clienteNomeSelect} AS cliente_nome,
            pr.estado, pr.enviado_em, pr.concluido_em, pr.operador_envio_id, pr.operador_conclusao_id,
            ${camposDespachoSelect.join(', ')}
+           ${retiradaSelect}
     FROM pedidos p
     LEFT JOIN clientes c ON c.id = p.cliente_id
     LEFT JOIN pedido_preparacoes pr ON pr.pedido_id = p.id AND pr.empresa_id = p.empresa_id
@@ -469,6 +497,7 @@ async function listarPorMesa(empresaId, mesaId, opts = {}) {
       total: row.total,
       cliente_nome: row.cliente_nome || null,
       mesa_atendimento_id: row.mesa_atendimento_id,
+      retirada_estado: row.retirada_estado || null,
       preparacao: apresentar(row, agora),
       despacho: {
         resolucao_status: row.cozinha_resolucao_status || null,

@@ -14,6 +14,52 @@ router.get('/confirmacao-fiscal', (req, res) => {
   }
 });
 
+router.post('/modulos/plano', exigirSuperAdmin, (req, res) => {
+  try {
+    const { chave, ativo } = req.body || {};
+    if (typeof chave !== 'string') {
+      return res.status(400).json({ error: 'Chave do módulo obrigatória.', code: 'MODULO_CHAVE_AUSENTE' });
+    }
+    if (typeof ativo !== 'boolean') {
+      return res.status(400).json({ error: 'Estado ativo deve ser booleano.', code: 'MODULO_ESTADO_INVALIDO' });
+    }
+    res.json(configService.montarPlanoMudancaModulo(chave, ativo));
+  } catch (err) {
+    const status = err.code === 'MODULO_CATALOGO_INEXISTENTE' ? 404 : (
+      err.code === 'MODULO_PREREQUISITO_FISCAL_NAO_ATENDIDO' ? 409 : 400
+    );
+    res.status(status).json({ error: err.message, code: err.code || undefined, ciclo: err.ciclo });
+  }
+});
+
+router.post('/modulos/aplicar', exigirSuperAdmin, (req, res) => {
+  try {
+    const { chave, ativo, confirmado } = req.body || {};
+    if (typeof chave !== 'string') {
+      return res.status(400).json({ error: 'Chave do módulo obrigatória.', code: 'MODULO_CHAVE_AUSENTE' });
+    }
+    if (typeof ativo !== 'boolean') {
+      return res.status(400).json({ error: 'Estado ativo deve ser booleano.', code: 'MODULO_ESTADO_INVALIDO' });
+    }
+    const resultado = configService.aplicarPlanoMudancaModulo(chave, ativo, confirmado === true);
+    res.json({
+      success: true,
+      message: ativo ? 'Módulo e dependências habilitados.' : 'Módulo e dependentes desabilitados.',
+      ...resultado,
+      recursos: configService.getRecursos(resultado.config).recursos,
+      modulos_catalogo: configService.CATALOGO_MODULOS_LICENCIADOS
+    });
+  } catch (err) {
+    const status = err.code === 'MODULO_CATALOGO_INEXISTENTE' ? 404 : (
+      err.code === 'MODULOS_MUDANCA_SEM_CONFIRMACAO'
+      || err.code === 'MODULO_PREREQUISITO_FISCAL_NAO_ATENDIDO'
+        ? 409
+        : 500
+    );
+    res.status(status).json({ error: err.message, code: err.code || undefined, ciclo: err.ciclo });
+  }
+});
+
 router.get('/recursos', (req, res) => {
   try {
     res.json(configService.getRecursos());
@@ -141,7 +187,10 @@ router.put('/padrao-fiscal', exigirSuperAdmin, (req, res) => {
 router.get('/', exigirSuperAdmin, (req, res) => {
   try {
     const cfg = configService.readConfig();
-    res.json(Object.assign({}, cfg, { recursos: configService.getRecursos(cfg).recursos }));
+    res.json(Object.assign({}, cfg, {
+      recursos: configService.getRecursos(cfg).recursos,
+      modulos_catalogo: configService.CATALOGO_MODULOS_LICENCIADOS
+    }));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -150,6 +199,14 @@ router.get('/', exigirSuperAdmin, (req, res) => {
 router.post('/', exigirSuperAdmin, async (req, res) => {
   try {
     const data = req.body || {};
+    const chavesModulo = configService.chavesLicenciamentoPayload(data);
+    if (chavesModulo.length > 0) {
+      return res.status(400).json({
+        error: 'Alterações de módulos licenciados não são permitidas neste endpoint. Use /modulos/plano e /modulos/aplicar.',
+        code: 'MODULOS_BYPASS_ENDPOINT_BLOQUEADO',
+        chaves: chavesModulo
+      });
+    }
     const validation = configService.validateConfig(data);
 
     if (!validation.valid) {
@@ -166,10 +223,13 @@ router.post('/', exigirSuperAdmin, async (req, res) => {
       success: true,
       message: 'Configurações salvas com sucesso.',
       config: saved,
-      recursos: configService.getRecursos(saved).recursos
+      recursos: configService.getRecursos(saved).recursos,
+      modulos_catalogo: configService.CATALOGO_MODULOS_LICENCIADOS
     });
   } catch (err) {
-    const status = err.code === 'MODO_OPERACIONAL_ALTERACAO_REQUER_CONFIRMACAO'
+    const status = err.code === 'MODULOS_BYPASS_ENDPOINT_BLOQUEADO'
+      ? 400
+      : (err.code === 'MODO_OPERACIONAL_ALTERACAO_REQUER_CONFIRMACAO'
       ? 409
       : (
         err.code === 'PDV_EMPRESA_ID_AUSENTE'
@@ -179,7 +239,7 @@ router.post('/', exigirSuperAdmin, async (req, res) => {
         || err.details
           ? (err.statusCode || err.status || 400)
           : 500
-      );
+      ));
     res.status(status).json({
       error: err.message,
       details: err.details || undefined,

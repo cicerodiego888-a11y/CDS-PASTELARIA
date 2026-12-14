@@ -22,7 +22,8 @@
     PREPARACAO_CONCORRENTE: 'O envio mudou. Consulte o pedido novamente.',
     PREPARACAO_JA_ENVIADA: 'O pedido já foi enviado para preparação.',
     CHAVE_IDEMPOTENCIA_DIVERGENTE: 'Esta operação já foi usada em outro contexto.',
-    DESPACHO_JA_CONCLUIDO: 'O pedido já foi confirmado no KDS.',
+    DESPACHO_JA_CONCLUIDO: 'O pedido já foi despachado ao KDS.',
+    PERMISSAO_ENVIO_COZINHA_AUSENTE: 'Você não tem permissão para enviar pedidos à Cozinha.',
     RESPOSTA_INVALIDA: 'Resposta inválida do servidor. O envio não foi confirmado.',
     REDE: 'Não foi possível falar com o servidor. O pedido foi preservado.'
   });
@@ -120,6 +121,14 @@
     };
   }
 
+  function formatarDuracaoServidor(segundos) {
+    const total = Math.max(0, Math.floor(Number(segundos) || 0));
+    const horas = Math.floor(total / 3600);
+    const minutos = Math.floor((total % 3600) / 60);
+    const resto = total % 60;
+    return `${String(horas).padStart(2, '0')}:${String(minutos).padStart(2, '0')}:${String(resto).padStart(2, '0')} (${total} segundos)`;
+  }
+
   function despachoDe(pedido) {
     const despacho = pedido && pedido.despacho;
     if (despacho && typeof despacho === 'object') return despacho;
@@ -134,14 +143,14 @@
   }
 
   function textoDespacho(despacho) {
-    if (despacho.status === 'CONCLUIDO') return 'Enviado ao KDS';
+    if (despacho.status === 'CONCLUIDO') return 'Despachado ao KDS';
     if (despacho.status === 'EM_ANDAMENTO') return 'Despacho em andamento';
     if (despacho.status === 'BLOQUEADO') return 'Bloqueado';
     if (despacho.status === 'FALHA') return 'Falha no despacho';
     if (despacho.resolucao_status && despacho.resolucao_status !== 'RESOLVIDO') {
       return `Destino pendente (${despacho.resolucao_status})`;
     }
-    return 'Ainda não confirmado no KDS';
+    return 'Ainda não despachado ao KDS';
   }
 
   function criarConferencia(deps) {
@@ -187,6 +196,10 @@
     }
 
     function podeEnviar() {
+      if (typeof globalThis.temPermissaoIndividual === 'function'
+        && !globalThis.temPermissaoIndividual('pedidos_enviar_cozinha')) {
+        return { ok: false, codigo: 'PERMISSAO_ENVIO_COZINHA_AUSENTE' };
+      }
       const pedido = estado.pedido;
       const prep = estado.preparacao || {};
       if (!pedido || !pedido.id) return { ok: false, codigo: 'PEDIDO_NAO_CONFIRMADO' };
@@ -241,11 +254,11 @@
           && Number.isInteger(Number(despacho.unidade_id)) && Number(despacho.unidade_id) > 0
           && Number.isInteger(Number(despacho.rodada_id)) && Number(despacho.rodada_id) > 0;
         estado.aviso = despachoConcluido
-          ? (podeMostrarComanda ? '' : 'KDS confirmado, mas os dados da rodada para apresentar a comanda estão incompletos.')
+          ? (podeMostrarComanda ? '' : 'Despacho ao KDS registrado, mas os dados da rodada para apresentar a comanda estão incompletos.')
           : (despacho.mensagem || despacho.codigo
             ? [despacho.codigo, despacho.mensagem].filter(Boolean).join(': ')
             : 'A preparação ERP foi registrada, mas o envio ao KDS não foi confirmado.');
-        estado.sucesso = despachoConcluido ? 'Pedido enviado ao KDS.' : '';
+        estado.sucesso = despachoConcluido ? 'Pedido despachado ao KDS.' : '';
         if (!despachoConcluido) {
           estado.aviso = `Preparação ERP registrada; envio ao KDS não concluído. ${estado.aviso}`;
         }
@@ -323,6 +336,11 @@
         }
         atual.snapshotId = Number(comanda.snapshot_id);
         atual.html = comanda.html;
+        atual.setores = Array.isArray(comanda.setores)
+          ? comanda.setores.filter((item) => item && item.setor && item.html)
+          : (Array.isArray(comanda.html_setores)
+            ? comanda.html_setores.filter((item) => item && item.setor && item.html)
+            : []);
         atual.etapa = 'pergunta';
       } catch (err) {
         if (estado.impressao !== atual) return;
@@ -397,10 +415,17 @@
     const bloqueado = status === 'CANCELADO' || status === 'ORCAMENTO';
     const despachoConcluido = despacho.status === 'CONCLUIDO' && despacho.success !== false;
     const impressao = estado.impressao;
+    const previasSetores = impressao && Array.isArray(impressao.setores) && impressao.setores.length
+      ? impressao.setores.map((documento) => `
+          <div class="mb-2">
+            <strong class="d-block mb-1">${escapar(documento.setor)}</strong>
+            <iframe title="Prévia da comanda ${escapar(documento.setor)}" sandbox srcdoc="${escapar(documento.html)}" style="width:100%;max-width:320px;height:320px;border:1px solid #ddd;background:#fff"></iframe>
+          </div>`).join('')
+      : '';
     const painelImpressao = impressao ? `
       <div class="alert alert-light border mt-3" role="status">
         <strong>Pedido enviado para a cozinha.</strong>
-        ${impressao.html && !estado.previaEmJanela ? `<iframe title="Prévia da comanda" sandbox srcdoc="${escapar(impressao.html)}" style="width:100%;max-width:320px;height:320px;border:1px solid #ddd;background:#fff"></iframe>` : ''}
+        ${impressao.html && !estado.previaEmJanela ? (previasSetores || `<iframe title="Prévia da comanda" sandbox srcdoc="${escapar(impressao.html)}" style="width:100%;max-width:320px;height:320px;border:1px solid #ddd;background:#fff"></iframe>`) : ''}
         ${impressao.html && estado.previaEmJanela && impressao.etapa === 'pergunta' ? '<p>Prévia da comanda aberta em outra janela.</p>' : ''}
         ${impressao.etapa === 'carregando' ? '<p>Carregando comanda...</p>' : ''}
         ${impressao.etapa === 'imprimindo' ? '<p>Encaminhando impressão...</p>' : ''}
@@ -413,10 +438,16 @@
           <button type="button" class="btn btn-outline-secondary" data-acao="nao-imprimir">Não, agora não</button>
           </div>` : ''}
       </div>` : '';
+    const podeEnviarNaInterface = typeof globalThis.temPermissaoIndividual !== 'function'
+      || globalThis.temPermissaoIndividual('pedidos_enviar_cozinha');
     const botaoKds = despachoConcluido
-      ? '<button type="button" class="btn btn-primary" data-acao="outro">Lançar outro pedido nesta mesa</button>'
-      : `<button type="button" class="btn btn-success" data-acao="enviar">${enviada ? 'Reprocessar envio ao KDS' : 'Enviar ao KDS e iniciar preparação'}</button>
-        ${!enviada && !comercialBloqueado(pedido) ? '<button type="button" class="btn btn-outline-secondary" data-acao="corrigir">Corrigir lançamento</button>' : ''}`;
+      ? (typeof globalThis.temPermissaoIndividual !== 'function' || globalThis.temPermissaoIndividual('pedidos_criar')
+        ? '<button type="button" class="btn btn-primary" data-acao="outro">Lançar outro pedido nesta mesa</button>'
+        : '')
+      : podeEnviarNaInterface
+        ? `<button type="button" class="btn btn-success" data-acao="enviar">${enviada ? 'Reprocessar envio ao KDS' : 'Enviar ao KDS e iniciar preparação'}</button>
+          ${!enviada && !comercialBloqueado(pedido) && (typeof globalThis.temPermissaoIndividual !== 'function' || globalThis.temPermissaoIndividual('pedidos_editar')) ? '<button type="button" class="btn btn-outline-secondary" data-acao="corrigir">Corrigir lançamento</button>' : ''}`
+        : '<p class="text-muted mb-0">Sem permissão para enviar pedidos à cozinha.</p>';
     const acoes = bloqueado ? `
       <p>O pedido está ${escapar(String(pedido.status || '').toUpperCase())} e esta tela não altera os itens nem reenvia à preparação.</p>` : `
       ${enviada ? `
@@ -425,7 +456,7 @@
       <p>Envio ${escapar(prep.enviado_em || '—')}</p>
       ${prep.concluido_em ? `<p>Conclusão ${escapar(prep.concluido_em)}</p>` : ''}
       <p>Classificação ${escapar(prep.classificacao || '—')}</p>
-      ${prep.tempo_decorrido_segundos != null ? `<p>Tempo informado pelo servidor ${escapar(prep.tempo_decorrido_segundos)} s</p>` : ''}` : ''}
+      ${prep.tempo_decorrido_segundos != null ? `<p>Tempo de preparação informado pelo servidor: ${escapar(formatarDuracaoServidor(prep.tempo_decorrido_segundos))}</p>` : ''}` : ''}
       <p><strong>KDS:</strong> ${escapar(despachoStatus)}${despacho.unidade_id != null ? ` · unidade ${escapar(despacho.unidade_id)}` : ''}</p>
       ${despacho.codigo ? `<p>Código: ${escapar(despacho.codigo)}</p>` : ''}
       ${despacho.mensagem ? `<p>${escapar(despacho.mensagem)}</p>` : ''}

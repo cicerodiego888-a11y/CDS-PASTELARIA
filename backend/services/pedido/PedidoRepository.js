@@ -1244,7 +1244,13 @@ async function persistirResolucaoDestinoCozinha(pedidoId, empresaId, resolucao, 
     && resolucao.destino.unidade_id != null
     ? Number(resolucao.destino.unidade_id)
     : null;
-  const status = resolucao && resolucao.status != null ? String(resolucao.status) : null;
+  let status = resolucao && resolucao.status != null ? String(resolucao.status) : null;
+  // Regra: RESOLVIDO exige identificador de destino válido — nunca persistir
+  // RESOLVIDO sem unidade positiva (contrato do despacho S07-3E).
+  const unidadeValida = Number.isInteger(unidadeId) && unidadeId > 0;
+  if (status === 'RESOLVIDO' && !unidadeValida) {
+    status = 'UNIDADE_DESTINO_INVALIDA';
+  }
 
   const sets = [];
   const params = [];

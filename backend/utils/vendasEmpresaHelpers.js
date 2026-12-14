@@ -181,10 +181,26 @@ function sqlFiltroEmpresaVenda(alias, empresaId, params = []) {
   return `${col} = ?`;
 }
 
+/**
+ * Filtro multiempresa para consultas autorizadas (históricos).
+ * empresaIds já deve vir validado por resolverEmpresasParaConsulta.
+ * Lista vazia → '1 = 0' (nenhuma empresa autorizada = nenhum resultado).
+ */
+function sqlFiltroEmpresasVenda(alias, empresaIds, params = []) {
+  const col = alias ? `${alias}.empresa_id` : 'empresa_id';
+  const ids = (Array.isArray(empresaIds) ? empresaIds : [empresaIds])
+    .map((x) => Number(x))
+    .filter((n) => Number.isInteger(n) && n > 0);
+  if (!ids.length) return '1 = 0';
+  params.push(...ids);
+  return `${col} IN (${ids.map(() => '?').join(',')})`;
+}
+
 module.exports = {
   migrarEmpresaIdVendas,
   backfillVendasEmpresaId,
   garantirColunaEmpresaIdVendas,
   formatarLogMigracaoVendas,
-  sqlFiltroEmpresaVenda
+  sqlFiltroEmpresaVenda,
+  sqlFiltroEmpresasVenda
 };

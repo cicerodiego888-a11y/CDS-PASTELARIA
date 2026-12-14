@@ -12,7 +12,9 @@ const {
   gerarCodigoNumerico,
   gerarChaveAcesso,
   xmlEscape,
-  compactarXml
+  compactarXml,
+  normalizarUfSigla,
+  erroUfInvalida
 } = require('./utils');
 const { extrairNomeEmpresaDoCertificado } = require('./certificateService');
 const { montarDocumentoDestinatarioNfe } = require('./xmlBuilderNfeVenda');
@@ -200,6 +202,9 @@ function buildXmlNFeDevolucaoVenda({ config, venda, itens, numero, observacoes, 
     observacoes ||
     `Devolução referente à NF-e ${refNFe}. Venda interna #${venda.id}.`;
 
+  const ufEmitente = normalizarUfSigla(config.uf || 'CE');
+  if (!ufEmitente) throw erroUfInvalida(config.uf);
+
   const xml = `
     <NFe xmlns="http://www.portalfiscal.inf.br/nfe">
       <infNFe versao="4.00" Id="NFe${chave}">
@@ -238,7 +243,7 @@ function buildXmlNFeDevolucaoVenda({ config, venda, itens, numero, observacoes, 
             <xBairro>${xmlEscape(config.bairro || 'CENTRO')}</xBairro>
             <cMun>${config.municipioCodigo}</cMun>
             <xMun>${xmlEscape(config.municipioNome)}</xMun>
-            <UF>${xmlEscape(config.uf)}</UF>
+            <UF>${xmlEscape(ufEmitente)}</UF>
             <CEP>${onlyDigits(config.cep)}</CEP>
             <cPais>1058</cPais>
             <xPais>BRASIL</xPais>

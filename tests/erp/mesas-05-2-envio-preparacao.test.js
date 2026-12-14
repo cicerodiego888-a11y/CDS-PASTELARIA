@@ -136,10 +136,10 @@ describe('conferência na tela', () => {
     assert.equal(chamadas.length, 1);
     assert.equal(chamadas[0].path, '/pedidos/40/preparacao/enviar');
     assert.equal(chamadas[0].chave, 'chave-1');
-    assert.match(control.html(), /Pedido enviado ao KDS/);
+    assert.match(control.html(), /Pedido despachado ao KDS/);
     assert.match(control.html(), /2026-11-02 12:00:00/);
     assert.match(control.html(), /NORMAL/);
-    assert.match(control.html(), /KDS:<\/strong> Enviado ao KDS/);
+    assert.match(control.html(), /KDS:<\/strong> Despachado ao KDS/);
     assert.equal(control.html().includes('data-acao="enviar"'), false);
     const repetido = await control.enviar();
     assert.equal(repetido.codigo, 'DESPACHO_JA_CONCLUIDO');
@@ -190,7 +190,7 @@ describe('conferência na tela', () => {
     assert.equal(retry.ok, true);
     assert.equal(retry.despacho.status, 'CONCLUIDO');
     assert.equal(tentativas, 2);
-    assert.match(control.html(), /Pedido enviado ao KDS/);
+    assert.match(control.html(), /Pedido despachado ao KDS/);
     assert.equal(control.html().includes('data-acao="enviar"'), false);
   });
 
@@ -310,7 +310,7 @@ describe('conferência na tela', () => {
     assert.equal(control.estado.pedido.despacho.status, 'BLOQUEADO');
     assert.match(control.html(), /SCHEMA_COMANDA_INDISPONIVEL/);
     assert.match(control.html(), /Migration ausente/);
-    assert.doesNotMatch(control.html(), /Pedido enviado ao KDS/);
+    assert.doesNotMatch(control.html(), /Pedido despachado ao KDS/);
   });
 });
 

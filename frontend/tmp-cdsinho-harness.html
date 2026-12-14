@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>CDSinho Harness (temporário)</title>
+<link rel="stylesheet" href="/components/cdsinho3d/CDSinhoStyles.css">
+<style>
+  body { margin: 0; font-family: sans-serif; background: #f1f5f9; }
+  #fakeNfce { position: fixed; left: 24px; top: 24px; width: 120px; height: 150px;
+              border: 1px dashed #94a3b8; border-radius: 8px; background: #fff; }
+  #fakeNfce::after { content: 'slot NFC-e (waiting)'; position: absolute; bottom: 4px; left: 0; right: 0;
+                     font-size: 10px; color: #64748b; text-align: center; }
+  #log { position: fixed; left: 24px; bottom: 8px; font: 11px monospace; color: #475569; white-space: pre; }
+</style>
+</head>
+<body>
+<div id="fakeNfce"><div id="cdsinhoNfceSlot" class="cdsinho-3d-slot" style="width:120px;height:150px;"></div></div>
+<pre id="log"></pre>
+<script>
+window.__log = function (m) {
+  var el = document.getElementById('log');
+  el.textContent += m + '\n';
+};
+window.CDS_MODULE = 'pdv';
+</script>
+<script src="/components/CDSinho3D.js"></script>
+<script src="/shared/js/cds-copiloto-widget.js"></script>
+<script>
+(function () {
+  'use strict';
+  // Instrumenta de forma determinística: quando o UMD atribui
+  // window.CDSinhoRenderer, envolve criar() antes da fachada invocá-lo.
+  (function () {
+    var _r;
+    Object.defineProperty(window, 'CDSinhoRenderer', {
+      configurable: true,
+      get: function () { return _r; },
+      set: function (v) {
+        try {
+          if (v && v.criar && !v.__wrapped) {
+            var origCriar = v.criar;
+            v.criar = function (container, opcoes) {
+      try {
+        if (window.THREE && THREE.WebGLRenderer && !THREE.WebGLRenderer.__cdsWrapped) {
+          var OrigWR = THREE.WebGLRenderer;
+          var Wrapped = function (opts) {
+            var r = new OrigWR(opts);
+            var origRender = r.render;
+            r.render = function () {
+              var t0 = performance.now();
+              var ret = origRender.apply(this, arguments);
+              var ms = performance.now() - t0;
+              var s = window.__renderStats;
+              s.count++; s.totalMs += ms; if (ms > s.maxMs) s.maxMs = ms;
+              var sz = this.domElement.width + 'x' + this.domElement.height;
+              s.perSize = s.perSize || {};
+              s.perSize[sz] = (s.perSize[sz] || 0) + 1;
+              // evidência visual: captura framebuffer + hash de pixels
+              // (preserveDrawingBuffer=false exige leitura síncrona pós-render).
+              // Amostragem POR instância (contador global alternaria sempre a mesma).
+              if ((s.perSize[sz] % 10) === 0) {
+                try {
+                  window.__frames = window.__frames || [];
+                  window.__frames.push({
+                    t: Math.round(performance.now()),
+                    w: this.domElement.width, h: this.domElement.height,
+                    url: this.domElement.toDataURL('image/png')
+                  });
+                  if (window.__frames.length > 240) window.__frames.splice(0, window.__frames.length - 240);
+                } catch (e) { /* noop */ }
+                try {
+                  var glc = this.domElement.getContext('webgl');
+                  if (glc) {
+                    var w = this.domElement.width, h = this.domElement.height;
+                    var px = new Uint8Array(w * h * 4);
+                    glc.readPixels(0, 0, w, h, glc.RGBA, glc.UNSIGNED_BYTE, px);
+                    var hash = 0, opaque = 0;
+                    for (var i = 0; i < px.length; i += 61) {
+                      hash = (hash * 31 + px[i]) >>> 0;
+                      if (px[i + 3] > 10) opaque++;
+                    }
+                    window.__pixelStats = window.__pixelStats || [];
+                    window.__pixelStats.push({ t: Math.round(performance.now()), w: w, h: h, hash: hash, opaque: opaque });
+                    if (window.__pixelStats.length > 500) window.__pixelStats.splice(0, window.__pixelStats.length - 500);
+                  }
+                } catch (e) { /* noop */ }
+              }
+              return ret;
+            };
+            return r;
+          };
+          Wrapped.prototype = OrigWR.prototype;
+          THREE.WebGLRenderer = Wrapped;
+          THREE.WebGLRenderer.__cdsWrapped = true;
+          window.__renderStats = { count: 0, totalMs: 0, maxMs: 0, perSize: {} };
+          window.__log('render instrumentado (wrap construtor)');
+        }
+      } catch (e) { window.__log('patch render erro: ' + e.message); }
+            return origCriar(container, opcoes);
+          };
+            v.__wrapped = true;
+            window.__log('CDSinhoRenderer.criar envolvido');
+          }
+        } catch (e) { window.__log('wrap renderer erro: ' + e.message); }
+        _r = v;
+      }
+    });
+  })();
+
+  initCdsCopilotoWidget();
+
+  // Segunda instância — simula o alerta NFC-e (coexistência multi-instância).
+  setTimeout(function () {
+    try {
+      window.__nfceApi = CDSinho3D.exibir(document.getElementById('cdsinhoNfceSlot'), {
+        estado: 'waiting', altura: '150px'
+      });
+      window.__log('instância NFC-e (waiting) criada');
+    } catch (e) { window.__log('nfce exibir erro: ' + e.message); }
+  }, 800);
+
+  window.__diagCanvas = window.__diagCanvas || {};
+  // observa transições de estado do controller de cada instância
+  var ivCtrl = setInterval(function () {
+    try {
+      var insts = (window.CDSinho3D && CDSinho3D._instancias) ? CDSinho3D._instancias() : [];
+      insts.forEach(function (reg, idx) {
+        if (reg.api && reg.api.controller && !reg.__ctrlLogged) {
+          var c = reg.api.controller();
+          if (c && typeof c.on === 'function') {
+            reg.__ctrlLogged = true;
+            c.on('estado', function (e) { window.__log('ctrl[' + idx + '] -> ' + (e && e.estado)); });
+          }
+        }
+      });
+    } catch (e) { /* noop */ }
+  }, 400);
+  setTimeout(function () { clearInterval(ivCtrl); }, 60000);
+
+  // mede a taxa real de requestAnimationFrame do ambiente
+  window.__rafCount = 0;
+  (function rafProbe() {
+    window.__rafCount++;
+    requestAnimationFrame(rafProbe);
+  })();
+
+  window.__vivoTimeline = [];
+  var ivVivo = setInterval(function () {
+    var fab = document.getElementById('cdsCopilotoFab');
+    var v = fab && fab._cdsinhoVivo;
+    if (!v) return;
+    var est = v.estadoInterno();
+    var ult = window.__vivoTimeline[window.__vivoTimeline.length - 1];
+    if (!ult || ult.estado !== est) {
+      window.__vivoTimeline.push({ t: Math.round(performance.now()), estado: est });
+    }
+  }, 250);
+  setTimeout(function () { clearInterval(ivVivo); }, 60000);
+
+  window.__diag = function () {
+    if (!window.__diagCanvas.c) window.__diagCanvas.c = document.createElement('canvas');
+    if (!window.__diagCanvas.c2) window.__diagCanvas.c2 = document.createElement('canvas');
+    var c = window.__diagCanvas.c;
+    var gl = window.__diagCanvas.gl || (window.__diagCanvas.gl = c.getContext('webgl'));
+    var gl2 = window.__diagCanvas.gl2 || (window.__diagCanvas.gl2 = window.__diagCanvas.c2.getContext('webgl2'));
+    var fab = document.getElementById('cdsCopilotoFab');
+    var fb = fab && fab.querySelector('.fab-fallback');
+    var slot = fab && fab.querySelector('.cdsinho-3d-slot');
+    var wrap = slot && slot.querySelector('.cdsinho-3d');
+    var canvas = wrap && wrap.querySelector('canvas');
+    var inst = (window.CDSinho3D && CDSinho3D._instancias) ? CDSinho3D._instancias() : [];
+    var vivo = fab && fab._cdsinhoVivo ? fab._cdsinhoVivo : null;
+    var nfceSlot = document.querySelector('#cdsinhoNfceSlot .cdsinho-3d');
+    var nfceCanvas = nfceSlot && nfceSlot.querySelector('canvas');
+    return {
+      webgl: !!gl,
+      webgl2: !!gl2,
+      glRenderer: gl ? gl.getParameter(gl.RENDERER) : null,
+      docHidden: document.hidden,
+      visibilityState: document.visibilityState,
+      fabExiste: !!fab,
+      fallbackDisplay: fb ? getComputedStyle(fb).display : null,
+      slotIndisponivel: slot ? slot.classList.contains('cdsinho-3d--indisponivel') : null,
+      slotPronto: slot ? slot.classList.contains('cdsinho-3d--pronto') : null,
+      canvasExiste: !!canvas,
+      canvasSize: canvas ? (canvas.width + 'x' + canvas.height) : null,
+      instancias: inst.length,
+      renderStats: window.__renderStats ? {
+        count: window.__renderStats.count,
+        avgMs: window.__renderStats.count ? +(window.__renderStats.totalMs / window.__renderStats.count).toFixed(3) : null,
+        maxMs: +window.__renderStats.maxMs.toFixed(3),
+        perSize: window.__renderStats.perSize || {}
+      } : null,
+      vivo: vivo ? { interno: vivo.estadoInterno(), ocupado: vivo.ocupado() } : null,
+      nfceCanvasExiste: !!nfceCanvas
+    };
+  };
+  window.__log('harness pronto');
+})();
+</script>
+</body>
+</html>

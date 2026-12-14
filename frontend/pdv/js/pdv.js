@@ -9,6 +9,7 @@ let vendaPrazoInfo = null;
 let vendaEmProcessamento = false;
 let pdvClockInterval = null;
 let caixaAberto = false;
+let caixaContextoPdv = null;
 let pagamentoFiscalAtual = null;
 let pagamentosMistos = [];
 let formaPagamentoSelecionadaPDV = null;
@@ -25,6 +26,41 @@ let pdvCpfCnpjNotaValor = undefined;
 /** PDV-SEL-01 — snapshot informativo da empresa selecionada pelo servidor (não editável). */
 let selecaoEmpresaPdvSnapshot = null;
 let selecaoEmpresaPdvTimer = null;
+let pdvEmpresaVendaManualId = null;
+let pdvEmpresasAutorizadas = null;
+/** Origem comercial da venda (cupom interno) — exibida no PDV para conferência. */
+let pdvOrigemVendaAtual = { codigo: '01', nome: 'LOJA FÍSICA', modo: 'LOJA' };
+
+function arredondarMoedaPdv(valor) {
+    const centavos = Math.round((Number(valor) + Number.EPSILON) * 100);
+    return Number.isFinite(centavos) ? centavos / 100 : 0;
+}
+
+function calcularSaldoRestantePdv(totalVenda, pagamentosRegistrados = []) {
+    const totalCentavos = Math.max(0, Math.round((Number(totalVenda) + Number.EPSILON) * 100));
+    const lista = Array.isArray(pagamentosRegistrados) ? pagamentosRegistrados : [];
+    const pagosCentavos = lista.reduce((soma, pagamento) => {
+        const centavos = Math.round((Number(pagamento && pagamento.valor) + Number.EPSILON) * 100);
+        return soma + (Number.isFinite(centavos) && centavos > 0 ? centavos : 0);
+    }, 0);
+    return arredondarMoedaPdv(Math.max(0, totalCentavos - pagosCentavos) / 100);
+}
+
+function obterSaldoRestantePdv(totalVenda) {
+    let pagamentos = [];
+    if (typeof PagamentoSequencial !== 'undefined') {
+        pagamentos = PagamentoSequencial.exportar
+            ? PagamentoSequencial.exportar()
+            : PagamentoSequencial.snapshot
+                ? PagamentoSequencial.snapshot()
+                : [];
+    }
+    if (typeof CdsFormasPagamento !== 'undefined' && typeof CdsFormasPagamento.calcularSaldoRestante === 'function') {
+        return CdsFormasPagamento.calcularSaldoRestante(totalVenda, pagamentos);
+    }
+    return calcularSaldoRestantePdv(totalVenda, pagamentos);
+}
+let pdvEmpresaSeletorPronto = false;
 /** CDS-PDV-EMPRESA-UNICA-02 — snapshot do modelo exclusivo do PDV (servidor prevalece). */
 let pdvModeloEmpresaSnapshot = null;
 
@@ -612,6 +648,7 @@ function aplicarHandoffPedidoPdv() {
     pdvPedidoHandoff = handoff;
     pdvPedidoHandoffFinalizado = false;
     pdvCarregandoHandoff = true;
+    sincronizarOrigemVendaPdvDoHandoff(handoff);
     try {
         for (const item of handoff.itens) {
             const produto = produtosDisponiveis.find(
@@ -1362,21 +1399,23 @@ function abrirModalPagamentoNaoFiscal(valor, onConfirm, onCancel, formaPredefini
         });
     }
 
-    $('#nao-fiscal-valor-recebido').off('input').on('input', atualizarTrocoNaoFiscal);
-
-    $('#confirmar-pagamento-nao-fiscal').off('click').on('click', function () {
+    function confirmarPagamentoNaoFiscal() {
+        if (confirmado) return;
         if (isFormaDinheiroNaoFiscal(formaSelecionada)) {
             const $recebido = $('#nao-fiscal-valor-recebido');
             if ($recebido.length) {
                 const recebido = parseFloat($recebido.val()) || 0;
                 if (recebido + 0.009 < valorNum) {
                     showNotification('Valor recebido insuficiente para o pagamento não fiscal.', 'warning');
+                    $recebido.trigger('focus').trigger('select');
                     return;
                 }
             }
         }
 
         confirmado = true;
+        const botao = document.getElementById('confirmar-pagamento-nao-fiscal');
+        if (botao) botao.disabled = true;
         modal.hide();
         if (typeof onConfirm === 'function') {
             onConfirm({
@@ -1384,6 +1423,33 @@ function abrirModalPagamentoNaoFiscal(valor, onConfirm, onCancel, formaPredefini
                 valor: valorNum
             });
         }
+    }
+
+    $('#nao-fiscal-valor-recebido').off('input').on('input', atualizarTrocoNaoFiscal);
+    $('#confirmar-pagamento-nao-fiscal').off('click').on('click', confirmarPagamentoNaoFiscal);
+
+    modalEl.addEventListener('keydown', function (e) {
+        if (e.key !== 'Enter') return;
+        const ativo = document.activeElement;
+        if (ativo && (
+            ativo.getAttribute('data-bs-dismiss') === 'modal'
+            || ativo.classList.contains('btn-close')
+            || ativo.classList.contains('btn-secondary')
+        )) {
+            return;
+        }
+        e.preventDefault();
+        e.stopPropagation();
+        confirmarPagamentoNaoFiscal();
+    });
+
+    modalEl.addEventListener('shown.bs.modal', function focarAoAbrir() {
+        modalEl.removeEventListener('shown.bs.modal', focarAoAbrir);
+        if (modoConfirmacao && isFormaDinheiroNaoFiscal(formaSelecionada) && $('#nao-fiscal-valor-recebido').length) {
+            $('#nao-fiscal-valor-recebido').trigger('focus').trigger('select');
+            return;
+        }
+        $('#confirmar-pagamento-nao-fiscal').trigger('focus');
     });
 
     modal.show();
@@ -1391,9 +1457,6 @@ function abrirModalPagamentoNaoFiscal(valor, onConfirm, onCancel, formaPredefini
         if (isFormaDinheiroNaoFiscal(formaSelecionada) && $('#nao-fiscal-valor-recebido').length) {
             $('#nao-fiscal-valor-recebido').val(valorNum.toFixed(2));
             atualizarTrocoNaoFiscal();
-            setTimeout(() => $('#nao-fiscal-valor-recebido').trigger('focus'), 50);
-        } else {
-            setTimeout(() => $('#confirmar-pagamento-nao-fiscal').trigger('focus'), 50);
         }
     } else {
         selecionarFormaNaoFiscal('pix');
@@ -1620,7 +1683,7 @@ function abrirModalConfirmacaoFiscalManual(valor, onConfirm, onCancel, opcoes) {
         }
     }, { once: true });
 
-    $('#confirmar-recebimento-fiscal-manual').off('click').on('click', function() {
+    function confirmarRecebimento() {
         const clique = window.TefFluxoPagamento
             && typeof TefFluxoPagamento.consumirCliqueConfirmacao === 'function'
             ? TefFluxoPagamento.consumirCliqueConfirmacao(estadoClique)
@@ -1628,11 +1691,21 @@ function abrirModalConfirmacaoFiscalManual(valor, onConfirm, onCancel, opcoes) {
         estadoClique = clique.estado;
         if (!clique.aceito) return;
         confirmado = true;
-        this.disabled = true;
+        const botao = document.getElementById('confirmar-recebimento-fiscal-manual');
+        if (botao) botao.disabled = true;
         modal.hide();
         if (typeof onConfirm === 'function') {
             onConfirm();
         }
+    }
+
+    $('#confirmar-recebimento-fiscal-manual').off('click').on('click', confirmarRecebimento);
+
+    modalEl.addEventListener('keydown', function (e) {
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        e.stopPropagation();
+        confirmarRecebimento();
     });
 
     modal.show();
@@ -2417,13 +2490,23 @@ function inicializarPDV() {
     const perfilOperador = nomePerfilUsuario(usuarioLogado);
 
     $('#operadorPdv').text(`Operador: ${nomeOperador} - ${perfilOperador}`);
+    atualizarEmpresaPdvTopo();
+    // Mantém o cabeçalho sincronizado com qualquer troca de contexto
+    // (seletor do PDV, seletor lateral, adoção de padrão).
+    document.addEventListener('cds-empresa-contexto-alterado', () => {
+        // Se a empresa manual da venda divergir do novo contexto, o seletor
+        // já trata; aqui refletimos o estado efetivo imediatamente.
+        if (pdvEmpresaVendaManualId == null) atualizarEmpresaPdvTopo();
+    });
 
     if (typeof aplicarModoFiscalPdv === 'function') {
         aplicarModoFiscalPdv();
     }
 
-    void alinharContextoPdvModeloEmpresa();
+    void alinharContextoPdvModeloEmpresa()
+        .then((snap) => inicializarSeletorEmpresaVendaPdv(snap));
 
+    sincronizarOrigemVendaPdvDoHandoff(pdvPedidoHandoff);
     verificarStatusCaixa();
     atualizarCarrinho();
     iniciarRelogioPDV();
@@ -2460,13 +2543,18 @@ function inicializarPDV() {
 // Verificar status do caixa
 function verificarStatusCaixa() {
     const consultar = () => {
+        // Sprint 02 — caixa individual: consulta a sessão do PRÓPRIO funcionário
+        // na empresa ativa (empresa + unidade/terminal + operador).
         $.ajax({
-            url: `${API_URL}/caixa/aberto`,
+            url: `${API_URL}/caixa/contexto`,
             method: 'GET',
             cache: false,
             data: getTerminalRequestQuery(),
-            success: function(caixa) {
-                caixaAberto = !!caixa;
+            success: function(ctx) {
+                caixaAberto = !!(ctx && ctx.status === 'ABERTO');
+                if (ctx && ctx.status === 'SEM_PERMISSAO_ABERTURA') {
+                    caixaContextoPdv = ctx;
+                }
                 atualizarStatusCaixaUI();
             },
             error: function(xhr) {
@@ -2925,11 +3013,14 @@ function bindEventosPDV() {
     $('#btnFechamentoCaixaPdv').off('click').on('click', abrirFechamentoCaixa);
 
     $('#btnCalculadoraPdv').off('click').on('click', function() {
-        $('#pdvCalculadoraFlutuante').toggleClass('d-none');
+        const flut = $('#pdvCalculadoraFlutuante');
+        flut.toggleClass('d-none');
+        if (!flut.hasClass('d-none')) restaurarPosicaoCalculadoraPdv();
     });
     $('#btnFecharCalculadoraPdv').off('click').on('click', function() {
         $('#pdvCalculadoraFlutuante').addClass('d-none');
     });
+    inicializarCalculadoraArrastavelPdv();
 
     $('#formaPagamentoPdv').off('change').on('change', function () {
         if ($(this).val() === 'misto') {
@@ -3029,6 +3120,114 @@ function bindEventosPDV() {
             selecionarCliente(cliente);
         }
     });
+
+    // Calculadora PDV arrastável — posição persistida só em localStorage (preferência visual).
+    const CALC_POS_KEY = 'pdv_calc_pos_v1';
+    const CalcPos = (typeof PdvCalcPosicao !== 'undefined') ? PdvCalcPosicao : null;
+
+    function calcFlutuanteEl() {
+        return document.getElementById('pdvCalculadoraFlutuante');
+    }
+
+    function calcLimitesVisiveis() {
+        const el = calcFlutuanteEl();
+        const rect = el ? el.getBoundingClientRect() : null;
+        return CalcPos
+            ? CalcPos.limitesCalculadora({
+                largura: rect ? rect.width : undefined,
+                altura: rect ? rect.height : undefined,
+                larguraViewport: window.innerWidth || document.documentElement.clientWidth,
+                alturaViewport: window.innerHeight || document.documentElement.clientHeight
+            })
+            : { minX: -200, maxX: 1024, minY: 0, maxY: 720 };
+    }
+
+    function clampPosicaoCalculadora(x, y) {
+        const lim = calcLimitesVisiveis();
+        if (CalcPos) return CalcPos.clampPosicao(x, y, lim);
+        return {
+            x: Math.min(Math.max(x, lim.minX), lim.maxX),
+            y: Math.min(Math.max(y, lim.minY), lim.maxY)
+        };
+    }
+
+    function aplicarPosicaoCalculadoraPdv(x, y, persistir) {
+        const el = calcFlutuanteEl();
+        if (!el) return;
+        const p = clampPosicaoCalculadora(x, y);
+        el.style.left = `${Math.round(p.x)}px`;
+        el.style.top = `${Math.round(p.y)}px`;
+        el.style.right = 'auto';
+        if (persistir) {
+            try {
+                localStorage.setItem(CALC_POS_KEY, JSON.stringify({ x: p.x, y: p.y }));
+            } catch (_e) { /* storage indisponível: segue sem persistir */ }
+        }
+    }
+
+    function restaurarPosicaoCalculadoraPdv() {
+        const el = calcFlutuanteEl();
+        if (!el || el.classList.contains('d-none')) return;
+        let salvo = null;
+        try { salvo = localStorage.getItem(CALC_POS_KEY); } catch (_e) { salvo = null; }
+        const pos = CalcPos
+            ? CalcPos.lerPosicaoSalva(salvo, calcLimitesVisiveis())
+            : (() => { try { return JSON.parse(salvo); } catch (_e) { return null; } })();
+        if (pos && Number.isFinite(Number(pos.x)) && Number.isFinite(Number(pos.y))) {
+            aplicarPosicaoCalculadoraPdv(Number(pos.x), Number(pos.y), false);
+            return;
+        }
+        // Posição padrão do CSS (top/right): converte para left/top uma única vez.
+        const rect = el.getBoundingClientRect();
+        aplicarPosicaoCalculadoraPdv(rect.left, rect.top, false);
+    }
+
+    function inicializarCalculadoraArrastavelPdv() {
+        const flut = calcFlutuanteEl();
+        if (!flut || flut.dataset.calcDragInit === '1') return;
+        flut.dataset.calcDragInit = '1';
+        const header = flut.querySelector('.pdv-calc-flutuante-header');
+        if (!header) return;
+
+        let arrastando = false;
+        let inicioX = 0, inicioY = 0, origemLeft = 0, origemTop = 0;
+
+        header.addEventListener('pointerdown', function (e) {
+            if (e.button != null && e.button !== 0) return;
+            if (e.target && e.target.closest && e.target.closest('button, a, input, select, textarea, .pdv-calc-fechar')) return;
+            const rect = flut.getBoundingClientRect();
+            arrastando = true;
+            inicioX = e.clientX;
+            inicioY = e.clientY;
+            origemLeft = rect.left;
+            origemTop = rect.top;
+            flut.classList.add('pdv-calc-arrastando');
+            try { header.setPointerCapture(e.pointerId); } catch (_e) { /* noop */ }
+            e.preventDefault();
+        });
+
+        header.addEventListener('pointermove', function (e) {
+            if (!arrastando) return;
+            aplicarPosicaoCalculadoraPdv(origemLeft + (e.clientX - inicioX), origemTop + (e.clientY - inicioY), false);
+        });
+
+        function encerrarArraste(e) {
+            if (!arrastando) return;
+            arrastando = false;
+            flut.classList.remove('pdv-calc-arrastando');
+            const rect = flut.getBoundingClientRect();
+            aplicarPosicaoCalculadoraPdv(rect.left, rect.top, true);
+            try { header.releasePointerCapture(e.pointerId); } catch (_e) { /* noop */ }
+        }
+        header.addEventListener('pointerup', encerrarArraste);
+        header.addEventListener('pointercancel', encerrarArraste);
+
+        window.addEventListener('resize', function () {
+            if (flut.classList.contains('d-none')) return;
+            const rect = flut.getBoundingClientRect();
+            aplicarPosicaoCalculadoraPdv(rect.left, rect.top, true);
+        });
+    }
 
     // Calculadora PDV
     let calcExpression = '';
@@ -4874,7 +5073,10 @@ function renderBannerSelecaoEmpresaPdv(estado) {
     el.style.whiteSpace = 'nowrap';
     el.style.maxHeight = '2.8em';
     const emp = estado.empresa_id != null ? estado.empresa_id : (estado.selecionada && estado.selecionada.empresaId);
-    el.textContent = `Empresa da venda: #${emp} (automática)`;
+    const modo = estado.modo_selecao === 'MANUAL' || (estado.selecao && estado.selecao.selecaoManual === true)
+        ? 'manual'
+        : 'automática';
+    el.textContent = `Empresa da venda: #${emp} (${modo})`;
     el.title = estado.justificativa ? String(estado.justificativa) : '';
 }
 
@@ -4883,6 +5085,289 @@ function agendarAtualizacaoSelecaoEmpresaPdv() {
     selecaoEmpresaPdvTimer = setTimeout(() => {
         atualizarSelecaoEmpresaPdv({ silencioso: true }).catch(() => { /* preview best-effort */ });
     }, 400);
+}
+
+/**
+ * PDV MULTIEMPRESA — seleção manual da empresa da venda.
+ * Proteção: nunca troca de empresa com carrinho, venda ou pagamento em andamento.
+ */
+function pdvPagamentoEmAndamento() {
+    if (typeof $ === 'undefined' || !$('#modalPagamentoPDV').length) {
+        return pagamentoFiscalAtual != null;
+    }
+    return pagamentoFiscalAtual != null
+        || $('#modalPagamentoPDV').hasClass('show')
+        || $('#modalValorDireto').hasClass('show');
+}
+
+function pdvPermiteTrocarEmpresaVenda() {
+    if (vendaEmProcessamento) {
+        return { ok: false, motivo: 'Há uma venda em processamento. Aguarde a finalização antes de trocar a empresa.' };
+    }
+    if (pdvPagamentoEmAndamento()) {
+        return { ok: false, motivo: 'Há um pagamento em andamento. Conclua ou cancele o pagamento antes de trocar a empresa.' };
+    }
+    if (Array.isArray(carrinho) && carrinho.length > 0) {
+        return { ok: false, motivo: 'Esvazie o carrinho antes de trocar a empresa da venda.' };
+    }
+    return { ok: true };
+}
+
+/**
+ * Bloqueia a troca de empresa também pelo seletor global da barra lateral:
+ * o PDV não pode mudar de contexto com operação em andamento.
+ */
+function instalarGuardaTrocaEmpresaPdv() {
+    if (window.__pdvGuardaEmpresaInstalada) return;
+    window.__pdvGuardaEmpresaInstalada = true;
+    document.addEventListener('change', function (ev) {
+        const alvo = ev.target;
+        if (!alvo || alvo.id !== 'cds-empresa-select') return;
+        const permitido = pdvPermiteTrocarEmpresaVenda();
+        if (permitido.ok) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        ev.stopImmediatePropagation();
+        const atual = window.CdsEmpresaContexto && CdsEmpresaContexto.lerEmpresaId
+            ? CdsEmpresaContexto.lerEmpresaId()
+            : null;
+        alvo.value = atual != null ? String(atual) : '';
+        if (typeof showNotification === 'function') {
+            showNotification(permitido.motivo, 'warning');
+        }
+    }, true);
+}
+
+function garantirPainelEmpresaVendaPdv() {
+    let el = document.getElementById('pdv-empresa-venda-info');
+    if (el) return el;
+    const banner = garantirBannerSelecaoEmpresaPdv();
+    el = document.createElement('div');
+    el.id = 'pdv-empresa-venda-info';
+    el.className = 'pdv-empresa-venda-info';
+    el.style.cssText = [
+        'display:flex',
+        'align-items:center',
+        'gap:0.4rem',
+        'font-size:0.78rem',
+        'padding:0.3rem 0.65rem',
+        'margin:0.25rem 0.75rem 0',
+        'border-radius:4px',
+        'background:#eff6ff',
+        'color:#1e3a8a'
+    ].join(';');
+    el.innerHTML =
+        '<label for="pdv-empresa-venda-select" style="margin:0;font-weight:600;white-space:nowrap">'
+        + 'Empresa da venda: </label>'
+        + '<select id="pdv-empresa-venda-select" class="form-select form-select-sm" '
+        + 'style="width:auto;min-width:11rem;padding:0.1rem 0.4rem;font-size:0.78rem" '
+        + 'aria-label="Empresa responsável pela venda"></select>';
+    if (banner && banner.parentNode) {
+        banner.parentNode.insertBefore(el, banner);
+    } else {
+        document.body.prepend(el);
+    }
+    return el;
+}
+
+function origemVendaPadraoPdv() {
+    return { codigo: '01', nome: 'LOJA FÍSICA', modo: 'LOJA' };
+}
+
+function sincronizarOrigemVendaPdvDoHandoff(handoff) {
+    if (handoff && handoff.origem_venda_codigo) {
+        pdvOrigemVendaAtual = {
+            codigo: String(handoff.origem_venda_codigo),
+            nome: String(handoff.origem_venda_nome || handoff.origem_venda_codigo),
+            modo: String(handoff.origem_venda_modo || 'VENDA_POR_VALOR').toUpperCase() === 'VENDA_POR_VALOR'
+                ? 'VENDA_POR_VALOR'
+                : 'INFORMADA'
+        };
+    } else {
+        pdvOrigemVendaAtual = origemVendaPadraoPdv();
+    }
+    renderBannerOrigemVendaPdv();
+}
+
+function garantirBannerOrigemVendaPdv() {
+    let el = document.getElementById('pdv-origem-venda-info');
+    if (el) return el;
+    const ancora = document.getElementById('pdv-empresa-venda-info')
+        || document.getElementById('pdv-selecao-empresa-info')
+        || garantirBannerSelecaoEmpresaPdv();
+    el = document.createElement('div');
+    el.id = 'pdv-origem-venda-info';
+    el.className = 'pdv-origem-venda-info';
+    el.setAttribute('role', 'status');
+    el.setAttribute('aria-live', 'polite');
+    el.style.cssText = [
+        'display:flex',
+        'align-items:center',
+        'justify-content:space-between',
+        'gap:0.75rem',
+        'flex-wrap:wrap',
+        'font-size:0.86rem',
+        'font-weight:700',
+        'line-height:1.35',
+        'padding:0.45rem 0.75rem',
+        'margin:0.25rem 0.75rem 0.35rem',
+        'border-radius:6px',
+        'border:1px solid #bbf7d0',
+        'background:#ecfdf5',
+        'color:#065f46'
+    ].join(';');
+    if (ancora && ancora.parentNode) {
+        if (ancora.nextSibling) ancora.parentNode.insertBefore(el, ancora.nextSibling);
+        else ancora.parentNode.appendChild(el);
+    } else {
+        document.body.prepend(el);
+    }
+    return el;
+}
+
+function renderBannerOrigemVendaPdv() {
+    const el = garantirBannerOrigemVendaPdv();
+    const origem = pdvOrigemVendaAtual || origemVendaPadraoPdv();
+    const codigo = String(origem.codigo || '01');
+    const nome = String(origem.nome || 'LOJA FÍSICA');
+    const modo = String(origem.modo || 'LOJA').toUpperCase();
+    const rotuloModo = modo === 'VENDA_POR_VALOR'
+        ? 'informada na venda por valor'
+        : (modo === 'INFORMADA' ? 'informada' : 'automática — loja física');
+    el.innerHTML =
+        '<span><span style="font-weight:800;letter-spacing:.02em">ORIGEM DA VENDA:</span> '
+        + `<strong style="font-size:1.02em">${codigo} — ${nome.replace(/</g, '&lt;')}</strong></span>`
+        + `<span style="font-weight:600;opacity:.85;font-size:0.8rem">(${rotuloModo})</span>`;
+    el.title = `Origem ${codigo} — ${nome} (${rotuloModo}). Conferência do operador antes de finalizar.`;
+    if (modo === 'VENDA_POR_VALOR' || modo === 'INFORMADA') {
+        el.style.background = '#fff7ed';
+        el.style.borderColor = '#fdba74';
+        el.style.color = '#9a3412';
+    } else {
+        el.style.background = '#ecfdf5';
+        el.style.borderColor = '#bbf7d0';
+        el.style.color = '#065f46';
+    }
+}
+
+function rotuloEmpresaVendaPdv(empresa) {
+    if (!empresa) return 'Empresa';
+    const nome = String(empresa.nome_fantasia || empresa.razao_social || ('Empresa #' + empresa.id)).trim();
+    return nome;
+}
+
+function renderSeletorEmpresaVendaPdv(empresas, selecionadaId) {
+    const painel = garantirPainelEmpresaVendaPdv();
+    const select = painel.querySelector('#pdv-empresa-venda-select');
+    if (!select) return;
+    select.innerHTML = (empresas || []).map((e) => {
+        const sel = Number(e.id) === Number(selecionadaId) ? ' selected' : '';
+        return '<option value="' + Number(e.id) + '"' + sel + '>'
+            + String(rotuloEmpresaVendaPdv(e)).replace(/</g, '&lt;') + '</option>';
+    }).join('');
+    painel.title = selecionadaId != null
+        ? 'Empresa #' + selecionadaId + ' — troca permitida apenas sem carrinho, venda ou pagamento em andamento.'
+        : '';
+}
+
+async function pdvSelecionarEmpresaVenda(empresaId) {
+    const id = Number(empresaId);
+    if (!Number.isInteger(id) || id <= 0) return false;
+    const permitido = pdvPermiteTrocarEmpresaVenda();
+    if (!permitido.ok) {
+        renderSeletorEmpresaVendaPdv(pdvEmpresasAutorizadas, pdvEmpresaVendaManualId
+            || (window.CdsEmpresaContexto && CdsEmpresaContexto.lerEmpresaId ? CdsEmpresaContexto.lerEmpresaId() : null));
+        if (typeof showNotification === 'function') {
+            showNotification(permitido.motivo, 'warning');
+        }
+        return false;
+    }
+    try {
+        if (window.CdsEmpresaContexto && typeof CdsEmpresaContexto.selecionar === 'function') {
+            await CdsEmpresaContexto.selecionar(id);
+        } else {
+            throw new Error('Contexto de empresa indisponível.');
+        }
+        pdvEmpresaVendaManualId = id;
+        selecaoEmpresaPdvSnapshot = null;
+        atualizarEmpresaPdvTopo();
+        // Contexto novo: recarrega catálogo/estoque da empresa escolhida.
+        $.ajax({
+            url: urlProdutosPdv(),
+            method: 'GET',
+            cache: false,
+            success: function (produtos) {
+                produtosDisponiveis = normalizarProdutoPdvLista(produtos);
+            }
+        });
+        verificarStatusCaixa();
+        atualizarCarrinho();
+        agendarAtualizacaoSelecaoEmpresaPdv();
+        return true;
+    } catch (err) {
+        console.warn('[PDV] Falha ao selecionar empresa da venda:', err && err.message ? err.message : err);
+        renderSeletorEmpresaVendaPdv(pdvEmpresasAutorizadas, pdvEmpresaVendaManualId
+            || (window.CdsEmpresaContexto && CdsEmpresaContexto.lerEmpresaId ? CdsEmpresaContexto.lerEmpresaId() : null));
+        if (typeof showNotification === 'function') {
+            showNotification((err && err.message) || 'Não foi possível selecionar a empresa.', 'danger');
+        }
+        return false;
+    }
+}
+
+async function inicializarSeletorEmpresaVendaPdv(modelo) {
+    if (pdvEmpresaSeletorPronto) return;
+    pdvEmpresaSeletorPronto = true;
+    instalarGuardaTrocaEmpresaPdv();
+    const snap = modelo || pdvModeloEmpresaSnapshot || {};
+    const modo = snap.pdv_modelo_empresa || 'MULTIPLAS';
+    if (modo === 'UNICA') {
+        pdvEmpresaVendaManualId = snap.pdv_empresa_id != null ? Number(snap.pdv_empresa_id) : null;
+        const painel = garantirPainelEmpresaVendaPdv();
+        painel.style.display = 'none';
+        atualizarEmpresaPdvTopo();
+        return;
+    }
+    try {
+        pdvEmpresasAutorizadas = (window.CdsEmpresaContexto
+            && typeof CdsEmpresaContexto.listarDisponiveis === 'function')
+            ? await CdsEmpresaContexto.listarDisponiveis()
+            : [];
+    } catch (err) {
+        console.warn('[PDV] Falha ao listar empresas autorizadas:', err && err.message ? err.message : err);
+        pdvEmpresasAutorizadas = [];
+    }
+    if (!Array.isArray(pdvEmpresasAutorizadas) || pdvEmpresasAutorizadas.length === 0) {
+        const painel = garantirPainelEmpresaVendaPdv();
+        painel.style.display = 'none';
+        return;
+    }
+    const atualId = (window.CdsEmpresaContexto && typeof CdsEmpresaContexto.lerEmpresaId === 'function')
+        ? CdsEmpresaContexto.lerEmpresaId()
+        : null;
+    const ids = pdvEmpresasAutorizadas.map((e) => Number(e.id));
+    if (atualId && ids.indexOf(Number(atualId)) === -1) {
+        // Contexto atual não autorizado: volta para a matriz/padrão autorizada.
+        const padrao = (window.CdsEmpresaContexto && typeof CdsEmpresaContexto.empresaPadrao === 'function')
+            ? CdsEmpresaContexto.empresaPadrao(pdvEmpresasAutorizadas)
+            : pdvEmpresasAutorizadas[0];
+        if (padrao) {
+            try { await CdsEmpresaContexto.selecionar(padrao.id); } catch (_) { /* mantém estado */ }
+        }
+    }
+    const efetiva = (window.CdsEmpresaContexto && typeof CdsEmpresaContexto.lerEmpresaId === 'function')
+        ? CdsEmpresaContexto.lerEmpresaId()
+        : atualId;
+    pdvEmpresaVendaManualId = efetiva != null ? Number(efetiva) : null;
+    renderSeletorEmpresaVendaPdv(pdvEmpresasAutorizadas, efetiva);
+    atualizarEmpresaPdvTopo();
+    const select = document.getElementById('pdv-empresa-venda-select');
+    if (select) {
+        select.addEventListener('change', function () {
+            const escolhido = Number(select.value);
+            pdvSelecionarEmpresaVenda(escolhido);
+        });
+    }
 }
 
 /**
@@ -4960,16 +5445,22 @@ async function atualizarSelecaoEmpresaPdv(opcoes = {}) {
     if (window.CdsEmpresaContexto && typeof CdsEmpresaContexto.headersJson === 'function') {
         Object.assign(headers, CdsEmpresaContexto.headersJson());
     }
+    const payloadPreview = {
+        itens,
+        emitir_fiscal: emitir,
+        // Alinha ao Motor F×NF (RC3.15.11): preview usa o mesmo sinal da operação.
+        venda_fiscal: emitir,
+        origem: 'PDV'
+    };
+    // PDV MULTIEMPRESA — seleção manual: o preview valida a empresa escolhida
+    // pelo operador sem deixar o motor substituí-la silenciosamente.
+    if (pdvEmpresaVendaManualId != null) {
+        payloadPreview.empresa_venda_id = pdvEmpresaVendaManualId;
+    }
     const resp = await fetch(`${API_URL}/vendas/selecao-empresa`, {
         method: 'POST',
         headers,
-        body: JSON.stringify({
-            itens,
-            emitir_fiscal: emitir,
-            // Alinha ao Motor F×NF (RC3.15.11): preview usa o mesmo sinal da operação.
-            venda_fiscal: emitir,
-            origem: 'PDV'
-        })
+        body: JSON.stringify(payloadPreview)
     });
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) {
@@ -5003,7 +5494,8 @@ async function atualizarSelecaoEmpresaPdv(opcoes = {}) {
         empresa_id: data.empresa_id,
         justificativa: data.justificativa,
         hash_carrinho: data.hash_carrinho,
-        tipo_saldo: data.tipo_saldo
+        tipo_saldo: data.tipo_saldo,
+        modo_selecao: data.modo_selecao || null
     };
     renderBannerSelecaoEmpresaPdv(data);
     return data;
@@ -5242,7 +5734,8 @@ function selecionarPagamento(tipo) {
     if (tipo === 'dinheiro') {
         $('#troco-area').show();
         $('#prazo-area').hide();
-        $('#valor-recebido').val('');
+        const saldoRestante = obterSaldoRestantePdv(calcularTotalValor());
+        $('#valor-recebido').val(saldoRestante.toFixed(2));
         calcularTroco();
         // Foco automático no campo de valor recebido após pequeno delay
         setTimeout(() => {
@@ -5307,8 +5800,18 @@ function selecionarPagamento(tipo) {
             $('#cliente-prazo-sugestoes').empty().hide();
         });
     } else {
-        $('#troco-area').hide();
+        const saldoRestante = obterSaldoRestantePdv(calcularTotalValor());
+        $('#troco-area').show();
         $('#prazo-area').hide();
+        $('#valor-recebido').val(saldoRestante.toFixed(2));
+        calcularTroco();
+        setTimeout(() => {
+            const valorInput = $('#valor-recebido');
+            if (valorInput.length) {
+                valorInput.trigger('focus');
+                valorInput.select();
+            }
+        }, 100);
     }
 }
 
@@ -5325,10 +5828,23 @@ function confirmarPagamento(modalEl, onConfirm) {
         return;
     }
 
+    const total = calcularTotalValor();
+    const saldoRestante = obterSaldoRestantePdv(total);
+    if (formaPagamentoSelecionada !== 'prazo') {
+        const recebido = arredondarMoedaPdv(parseFloat(String($('#valor-recebido').val()).replace(',', '.')) || 0);
+        if (recebido <= 0) {
+            showNotification('Informe um valor maior que zero.', 'danger');
+            return;
+        }
+        if (recebido > saldoRestante + 0.009) {
+            showNotification('O valor informado supera o saldo restante da venda.', 'danger');
+            return;
+        }
+    }
+
     if (formaPagamentoSelecionada === 'dinheiro') {
         const recebido = parseFloat($('#valor-recebido').val()) || 0;
-        const total = calcularTotalValor();
-        if (recebido < total) {
+        if (recebido < saldoRestante) {
             showNotification('Valor recebido insuficiente.', 'danger');
             return;
         }
@@ -5838,9 +6354,10 @@ function abrirPagamentoMisto() {
             showNotification('A venda já está completa. Confirme o pagamento.', 'warning');
             return;
         }
-        $('#valorParcelaSequencial').val('');
+        const saldoRestante = arredondarMoedaPdv(escolha.restante);
+        $('#valorParcelaSequencial').val(saldoRestante > 0 ? saldoRestante.toFixed(2) : '');
         desenhar();
-        $('#valorParcelaSequencial').trigger('focus');
+        $('#valorParcelaSequencial').trigger('focus').select();
     });
 
     $('#btnVoltarFormaMista').on('click', function () {
@@ -6296,6 +6813,19 @@ async function executarFinalizacaoVenda(emitirFiscal = false, cpfCnpjNota = null
         }),
         supervisor_token: supervisorAuthToken || null
     };
+    // Origem comercial: loja física automática; venda por valor traz código do handoff.
+    if (pdvPedidoHandoff && pdvPedidoHandoff.origem_venda_codigo) {
+        dados.origem_venda_codigo = String(pdvPedidoHandoff.origem_venda_codigo);
+        dados.origem_venda_nome = pdvPedidoHandoff.origem_venda_nome || null;
+        dados.origem_venda_id = pdvPedidoHandoff.origem_venda_id || null;
+        dados.origem_venda_obrigatoria = pdvPedidoHandoff.origem_venda_obrigatoria === true
+            || String(pdvPedidoHandoff.origem_venda_modo || '').toUpperCase() === 'VENDA_POR_VALOR';
+        dados.origem_venda_modo = pdvPedidoHandoff.origem_venda_modo || 'VENDA_POR_VALOR';
+    } else {
+        dados.origem_venda_codigo = '01';
+        dados.origem_venda_nome = 'LOJA FÍSICA';
+        dados.origem_venda_obrigatoria = false;
+    }
     if (pdvPedidoHandoff) {
         const totalEsperado = Math.round(Number(pdvPedidoHandoff.total || 0) * 100);
         if (totalEsperado !== Math.round(total * 100)) {
@@ -6760,6 +7290,14 @@ async function executarFinalizacaoVenda(emitirFiscal = false, cpfCnpjNota = null
         if (selecaoEmpresaPdvSnapshot && selecaoEmpresaPdvSnapshot.hash_carrinho) {
             payload.selecao_hash = selecaoEmpresaPdvSnapshot.hash_carrinho;
         }
+        // PDV MULTIEMPRESA — seleção manual: empresa escolhida pelo operador e
+        // empresa já validada pelo preview. O backend bloqueia divergência.
+        if (pdvEmpresaVendaManualId != null) {
+            payload.empresa_venda_id = pdvEmpresaVendaManualId;
+        }
+        if (selecaoEmpresaPdvSnapshot && selecaoEmpresaPdvSnapshot.empresa_id != null) {
+            payload.selecao_empresa_id = selecaoEmpresaPdvSnapshot.empresa_id;
+        }
         let handoffNaoFiscal = false;
 
         $.ajax({
@@ -6967,6 +7505,7 @@ function finalizarPosVenda() {
     pdvEmitirFiscalNaVenda = null;
     limparCpfCnpjNotaCapturado();
     window.pdvTipoVenda = 'BALCAO';
+    sincronizarOrigemVendaPdvDoHandoff(null);
     $('#descontoPdv').val(0);
     $('#descontoPdv, #acrescimoPdv').prop('disabled', false);
     $('#formaPagamentoPdv').val('');
@@ -7083,6 +7622,7 @@ async function cancelarVendaAtual() {
         avisarErpListaPedidosAtualizar();
         limparHandoffPedidoPdvStorage();
         pdvPedidoHandoff = null;
+        sincronizarOrigemVendaPdvDoHandoff(null);
         $('#descontoPdv, #acrescimoPdv').prop('disabled', false);
     }
 
@@ -7127,6 +7667,25 @@ async function cancelarVendaAtual() {
     showNotification('Venda cancelada.', 'info');
 }
 
+function fecharModalProcessandoNFCe() {
+    const modalProcessando = document.getElementById('processandoNFCeModal');
+    if (modalProcessando) {
+        const instancia = bootstrap.Modal.getInstance(modalProcessando);
+        if (document.activeElement) {
+            document.activeElement.blur();
+        }
+        if (instancia) instancia.hide();
+        modalProcessando.remove();
+    }
+    // destrói apenas a instância do alerta — o CDSinho do FAB continua vivo
+    try {
+        if (cdsinhoAlertaNfceApi && typeof cdsinhoAlertaNfceApi.destruir === 'function') {
+            cdsinhoAlertaNfceApi.destruir();
+        }
+    } catch (_e) { /* noop */ }
+    cdsinhoAlertaNfceApi = null;
+}
+
 function emitirNFCeVenda(vendaId) {
     if (!vendaId) {
         console.error('emitirNFCeVenda chamado sem vendaId');
@@ -7134,6 +7693,12 @@ function emitirNFCeVenda(vendaId) {
         showNotification('Erro: ID da venda não encontrado para emitir NFC-e.', 'danger');
         return;
     }
+    // Impede disparo duplicado da mesma emissão enquanto a anterior está em curso.
+    if (emissaoNfceEmAndamento) {
+        console.warn('emitirNFCeVenda ignorado: emissão já em andamento para a venda', vendaId);
+        return;
+    }
+    emissaoNfceEmAndamento = true;
 
     $.ajax({
         url: `${API_URL}/fiscal/emitir/venda/${vendaId}`,
@@ -7142,62 +7707,81 @@ function emitirNFCeVenda(vendaId) {
 
         success: function(response) {
             console.log('Retorno NFC-e:', response);
+            emissaoNfceEmAndamento = false;
 
-            const modalProcessando = document.getElementById('processandoNFCeModal');
-            if (modalProcessando) {
-                const instancia = bootstrap.Modal.getInstance(modalProcessando);
-                if (document.activeElement) {
-                    document.activeElement.blur();
+            const semItens = response?.status === 'sem_itens_fiscais';
+            const autorizada = fiscalAutorizadaParaImpressao(response);
+
+            if (!semItens) {
+                if (autorizada) {
+                    cdsinhoAlertaNfceEstado('success', {
+                        classe: 'cdsinho-alerta--sucesso',
+                        titulo: 'NFC-e autorizada pela SEFAZ!'
+                    });
+                } else {
+                    cdsinhoAlertaNfceEstado('error', {
+                        classe: 'cdsinho-alerta--erro',
+                        titulo: 'NFC-e não autorizada',
+                        detalhe: extrairMotivoRejeicaoNfce(response) || (response?.message || '')
+                    });
                 }
-                if (instancia) instancia.hide();
-                modalProcessando.remove();
             }
 
-            limparModaisTravados();
+            // Mantém o alerta visível brevemente para o operador ver o resultado do CDSinho.
+            setTimeout(() => {
+                fecharModalProcessandoNFCe();
+                limparModaisTravados();
 
-            if (response?.status === 'sem_itens_fiscais') {
-                showNotification(
-                    response.message || 'Venda sem itens fiscais. NFC-e não necessária.',
-                    'info'
-                );
-                return;
-            }
+                if (semItens) {
+                    showNotification(
+                        response.message || 'Venda sem itens fiscais. NFC-e não necessária.',
+                        'info'
+                    );
+                    return;
+                }
 
-            if (!fiscalAutorizadaParaImpressao(response)) {
-                const mensagem = response?.message || 'NFC-e não autorizada pela SEFAZ.';
-                showNotification(mensagem, 'danger');
-                mostrarModalErroNFCe(vendaId, mensagem);
-                return;
-            }
+                if (!autorizada) {
+                    const mensagem = response?.message || 'NFC-e não autorizada pela SEFAZ.';
+                    showNotification(mensagem, 'danger');
+                    mostrarModalErroNFCe(vendaId, mensagem);
+                    return;
+                }
 
-            showNotification('NFC-e autorizada pela SEFAZ!', 'success');
-            imprimirDANFEFiscal(vendaId);
+                showNotification('NFC-e autorizada pela SEFAZ!', 'success');
+                imprimirDANFEFiscal(vendaId);
+            }, semItens ? 0 : (autorizada ? 1600 : 2000));
         },
 
         error: function(xhr) {
             console.error('Erro ao emitir NFC-e:', xhr);
+            emissaoNfceEmAndamento = false;
 
-            const modalProcessando = document.getElementById('processandoNFCeModal');
-            if (modalProcessando) {
-                const instancia = bootstrap.Modal.getInstance(modalProcessando);
-                if (document.activeElement) {
-                    document.activeElement.blur();
-                }
-                if (instancia) instancia.hide();
-                modalProcessando.remove();
-            }
+            // Timeout/falha de comunicação NÃO é rejeição: resultado ainda não confirmado.
+            const ehTimeout = xhr && (xhr.status === 0 || xhr.status === 408 || xhr.status === 504);
+            cdsinhoAlertaNfceEstado('error', {
+                classe: 'cdsinho-alerta--nao-confirmado',
+                titulo: ehTimeout
+                    ? 'Resultado ainda não confirmado'
+                    : 'Falha de comunicação com o servidor',
+                detalhe: ehTimeout
+                    ? 'A transmissão pode ter chegado à SEFAZ. Consulte a situação oficial antes de tentar novamente.'
+                    : ''
+            });
 
-            limparModaisTravados();
+            setTimeout(() => {
+                fecharModalProcessandoNFCe();
+                limparModaisTravados();
 
-            const mensagem =
-                xhr.responseJSON?.erro ||
-                xhr.responseJSON?.error ||
-                xhr.responseJSON?.message ||
-                xhr.responseText ||
-                'NFC-e não autorizada pela SEFAZ.';
+                const mensagem =
+                    xhr.responseJSON?.erro ||
+                    xhr.responseJSON?.error ||
+                    xhr.responseJSON?.message ||
+                    xhr.responseText ||
+                    'NFC-e não autorizada pela SEFAZ.';
 
-            showNotification(mensagem, 'danger');
-            mostrarModalErroNFCe(vendaId, mensagem);
+                showNotification(mensagem, 'danger');
+                mostrarModalErroNFCe(vendaId, mensagem);
+            }, 2000);
         }
     });
 }
@@ -7225,7 +7809,7 @@ function mostrarModalErroNFCe(vendaId, mensagem) {
                         </div>
 
                         <div class="d-grid gap-2">
-                            <button class="btn btn-warning" onclick="emitirNFCeVenda(${vendaId})">
+                            <button class="btn btn-warning" onclick="retentarEmissaoNfce(${vendaId})">
                                 <i class="fas fa-rotate-right me-2"></i>
                                 Tentar emitir novamente
                             </button>
@@ -7322,6 +7906,10 @@ async function mostrarModalProcessandoNFCe(vendaId) {
     $('.modal-backdrop').remove();
     $('body').removeClass('modal-open').css('overflow', '').css('padding-right', '');
 
+    const empId = obterEmpresaEfetivaPdvVenda();
+    const emp = empId ? empresaPdvVendaObj(empId) : null;
+    const empNome = emp ? String(emp.nome_fantasia || emp.razao_social || ('Empresa #' + empId)).trim() : '';
+
     $('#modal-container').html(`
         <div class="modal fade" id="processandoNFCeModal" tabindex="-1" data-bs-backdrop="static" data-bs-keyboard="false">
             <div class="modal-dialog modal-dialog-centered">
@@ -7333,21 +7921,19 @@ async function mostrarModalProcessandoNFCe(vendaId) {
                         </h5>
                     </div>
 
-                    <div class="modal-body text-center">
-                        <div class="spinner-border text-primary mb-3" role="status" style="width: 3rem; height: 3rem;"></div>
-
-                        <h5 class="mb-2">Venda #${vendaId}</h5>
-                        
-                        <p class="text-muted mb-2">
-                            <strong>Enviando NFC-e para a SEFAZ...</strong>
-                        </p>
-                        
-                        <div class="alert alert-info mt-3 mb-0">
-                            <small>
-                                <i class="fas fa-info-circle me-1"></i>
-                                Este processo pode levar alguns segundos.<br>
-                                Por favor, aguarde e não feche esta janela.
-                            </small>
+                    <div class="modal-body">
+                        <div class="cdsinho-alerta" id="cdsinhoAlertaNfce">
+                            <div id="cdsinhoNfceSlot" class="cdsinho-3d-slot" style="width:120px;height:150px;"></div>
+                            <div class="cdsinho-alerta-texto">
+                                <h5 class="mb-2">Venda #${vendaId}</h5>
+                                <p class="cdsinho-alerta-titulo mb-1"><strong>AGUARDE! SUA NFC-e ESTÁ SENDO TRANSMITIDA.</strong></p>
+                                <p class="text-muted mb-2">Estamos aguardando a confirmação da SEFAZ.</p>
+                                <p class="cdsinho-alerta-detalhe text-danger small mb-2" style="display:none;"></p>
+                                <small class="text-muted d-block mb-2">
+                                    ${empNome ? `Empresa: ${escapeHtml(empNome)}<br>` : ''}
+                                    <i class="fas fa-circle-notch fa-spin me-1"></i>Processando…
+                                </small>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -7357,11 +7943,54 @@ async function mostrarModalProcessandoNFCe(vendaId) {
 
     const modalEl = document.getElementById('processandoNFCeModal');
     const modal = new bootstrap.Modal(modalEl);
-    
+
     // Forçar exibição do modal
     setTimeout(() => {
         modal.show();
+        // CDSinho 3D — animação WAITING durante a transmissão (não bloqueia o PDV)
+        try {
+            if (window.CDSinho3D && typeof CDSinho3D.exibir === 'function') {
+                cdsinhoAlertaNfceApi = CDSinho3D.exibir(document.getElementById('cdsinhoNfceSlot'), { estado: 'waiting' });
+            }
+        } catch (_e) { /* mascote é decorativo: falha não afeta a emissão */ }
     }, 100);
+}
+
+let emissaoNfceEmAndamento = false;
+let cdsinhoAlertaNfceApi = null;
+
+function cdsinhoAlertaNfceEstado(estado, opcoes) {
+    const cfg = opcoes || {};
+    try {
+        if (window.CDSinho3D && typeof CDSinho3D.definirEstado === 'function') {
+            CDSinho3D.definirEstado(estado);
+        }
+    } catch (_e) { /* noop */ }
+    const alerta = document.getElementById('cdsinhoAlertaNfce');
+    if (!alerta) return;
+    alerta.classList.remove('cdsinho-alerta--sucesso', 'cdsinho-alerta--erro', 'cdsinho-alerta--nao-confirmado');
+    if (cfg.classe) alerta.classList.add(cfg.classe);
+    const titulo = alerta.querySelector('.cdsinho-alerta-titulo');
+    const detalhe = alerta.querySelector('.cdsinho-alerta-detalhe');
+    if (titulo && cfg.titulo) titulo.innerHTML = `<strong>${escapeHtml(cfg.titulo)}</strong>`;
+    if (detalhe) {
+        if (cfg.detalhe) {
+            detalhe.textContent = cfg.detalhe;
+            detalhe.style.display = '';
+        } else {
+            detalhe.style.display = 'none';
+        }
+    }
+}
+
+function extrairMotivoRejeicaoNfce(response) {
+    if (!response || typeof response !== 'object') return '';
+    const partes = [];
+    const cstat = response.cStat || response.cstat || response.codigo || response.code;
+    const motivo = response.xMotivo || response.xmotivo || response.motivo || response.message;
+    if (cstat) partes.push('cStat ' + cstat);
+    if (motivo) partes.push(String(motivo));
+    return partes.join(' — ').slice(0, 300);
 }
 
 // Impressão fiscal/não fiscal: ver frontend/shared/js/fiscalImpressao.js
@@ -7382,6 +8011,12 @@ function limparModaisTravados() {
     document.body.classList.remove('modal-open');
     document.body.style.removeProperty('overflow');
     document.body.style.removeProperty('padding-right');
+}
+
+function retentarEmissaoNfce(vendaId) {
+    emissaoNfceEmAndamento = false;
+    mostrarModalProcessandoNFCe(vendaId);
+    setTimeout(() => emitirNFCeVenda(vendaId), 300);
 }
 
 function fecharModalErroNFCe() {
@@ -7900,6 +8535,7 @@ function abrirTelaPagamentoBalcao(opcoes = {}) {
         $('#valorParcelaDireta').on('keydown', function (e) {
             if (e.key === 'Enter') {
                 e.preventDefault();
+                e.stopPropagation();
                 if (!$('#etapaConfirmacaoTroco').hasClass('d-none')) confirmarTrocoDireto();
                 else confirmarValorDireto();
             }
@@ -7986,7 +8622,11 @@ function abrirTelaPagamentoBalcao(opcoes = {}) {
             $('#saldoValorDireto').text(`Saldo restante: ${moedaDireta(visao.restante)}`);
             $('#btnConfirmarValorDireto').text(formaDiretaEhDinheiro(visao.formaEscolhida) ? 'Continuar' : 'Confirmar');
             mostrarEtapaValorDireto();
-            if (opcoes.limparValor) $('#valorParcelaDireta').val('');
+            const campoValorDireto = $('#valorParcelaDireta');
+            const valorDigitadoAtual = String(campoValorDireto.val() || '').trim();
+            if (opcoes.limparValor || !valorDigitadoAtual) {
+                campoValorDireto.val(ValorMonetarioPdv.formatar(visao.restante));
+            }
             atualizarPreviewTrocoDireto();
             const aberto = document.getElementById('modalValorDireto');
             if (aberto && !aberto.classList.contains('show')) {
@@ -8018,8 +8658,10 @@ function abrirTelaPagamentoBalcao(opcoes = {}) {
         }
     }
 
+    let confirmandoValorDireto = false;
+
     async function confirmarValorDireto() {
-        if (!interacao) return;
+        if (!interacao || confirmandoValorDireto) return;
         const botao = $('#btnConfirmarValorDireto');
         if (botao.prop('disabled')) return;
         const textoDigitado = $('#valorParcelaDireta').val();
@@ -8046,7 +8688,12 @@ function abrirTelaPagamentoBalcao(opcoes = {}) {
             botao.prop('disabled', false);
             return;
         }
-        await registrarParcelaDireta(textoDigitado);
+        confirmandoValorDireto = true;
+        try {
+            await registrarParcelaDireta(textoDigitado);
+        } finally {
+            confirmandoValorDireto = false;
+        }
     }
 
     async function registrarParcelaDireta(textoDigitado) {
@@ -8228,7 +8875,20 @@ function abrirTelaPagamentoBalcao(opcoes = {}) {
             return;
         }
 
-        if (decisao.acao === 'ignorar' || decisao.acao === 'confirmar_valor') {
+        if (decisao.acao === 'confirmar_valor') {
+            const ativo = document.activeElement;
+            if (ativo && (ativo.tagName === 'BUTTON' || ativo.tagName === 'A')) return;
+            const etapaTroco = document.getElementById('etapaConfirmacaoTroco');
+            const etapaValor = document.getElementById('etapaValorDireto');
+            if (etapaTroco && !etapaTroco.classList.contains('d-none')) {
+                confirmarTrocoDireto();
+            } else if (etapaValor && !etapaValor.classList.contains('d-none')) {
+                confirmarValorDireto();
+            }
+            return;
+        }
+
+        if (decisao.acao === 'ignorar') {
             return;
         }
 
@@ -8351,6 +9011,63 @@ function obterEmpresaIdPdvAtual() {
         return Number(pdvModeloEmpresaSnapshot.pdv_empresa_id);
     }
     return null;
+}
+
+/**
+ * Identificação permanente da empresa da venda no cabeçalho do PDV.
+ * Fonte: empresa efetivamente enviada/validada pelo backend
+ * (pdvEmpresaVendaManualId → seleção validada via /empresas/contexto;
+ * fallback: contexto oficial CdsEmpresaContexto / snapshot UNICA).
+ */
+function obterEmpresaEfetivaPdvVenda() {
+    const manual = pdvEmpresaVendaManualId != null ? Number(pdvEmpresaVendaManualId) : null;
+    if (Number.isInteger(manual) && manual > 0) return manual;
+    const ctx = obterEmpresaIdPdvAtual();
+    return Number.isInteger(ctx) && ctx > 0 ? ctx : null;
+}
+
+function empresaPdvVendaObj(id) {
+    const alvo = Number(id);
+    const lista = Array.isArray(pdvEmpresasAutorizadas) ? pdvEmpresasAutorizadas : [];
+    const achada = lista.find((e) => Number(e && e.id) === alvo);
+    if (achada) return achada;
+    if (window.CdsEmpresaContexto && typeof CdsEmpresaContexto.lerEmpresa === 'function') {
+        const atual = CdsEmpresaContexto.lerEmpresa();
+        if (atual && Number(atual.id) === alvo) return atual;
+    }
+    return null;
+}
+
+function formatarCnpjEmpresaTopo(cnpj) {
+    const d = String(cnpj || '').replace(/\D/g, '');
+    if (d.length !== 14) return '';
+    return d.replace(/(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})/, '$1.$2.$3/$4-$5');
+}
+
+function atualizarEmpresaPdvTopo() {
+    const el = document.getElementById('empresaPdvTopo');
+    if (!el) return;
+    const id = obterEmpresaEfetivaPdvVenda();
+    if (!id) {
+        el.textContent = 'EMPRESA NÃO SELECIONADA';
+        el.classList.add('empresa-topo-pdv--vazia');
+        el.removeAttribute('title');
+        return;
+    }
+    const emp = empresaPdvVendaObj(id);
+    const nome = emp ? String(emp.nome_fantasia || emp.razao_social || '').trim() : '';
+    const cnpj = formatarCnpjEmpresaTopo(emp && emp.cnpj);
+    el.classList.remove('empresa-topo-pdv--vazia');
+    if (cnpj) {
+        el.innerHTML = `CNPJ: ${cnpj}` + (nome ? ` <small>${nome}</small>` : '');
+        el.title = `Empresa da venda #${id}` + (nome ? ` — ${nome}` : '');
+    } else if (nome) {
+        el.textContent = `EMPRESA: ${nome}`;
+        el.title = `Empresa da venda #${id}`;
+    } else {
+        el.textContent = `EMPRESA: #${id}`;
+        el.title = `Empresa da venda #${id}`;
+    }
 }
 
 async function iniciarPixAutomaticoPDV(valorPix, opcoes = {}) {
@@ -8755,6 +9472,7 @@ function confirmarPagamentoPrazo() {
 
 function mostrarModalTroco() {
     const totalVenda = obterTotalVendaPDV();
+    const saldoRestante = obterSaldoRestantePdv(totalVenda);
 
     $('#modal-container').html(`
         <div class="modal fade" id="trocoModal" tabindex="-1">
@@ -8800,17 +9518,19 @@ function mostrarModalTroco() {
     `);
 
     const modal = new bootstrap.Modal(document.getElementById('trocoModal'));
+    $('#valorRecebido').val(saldoRestante > 0 ? saldoRestante.toFixed(2) : '');
     modal.show();
 
     // Focar no input
     setTimeout(() => {
         $('#valorRecebido').focus();
+        $('#valorRecebido').select();
     }, 500);
 
     // Calcular troco ao digitar
     $('#valorRecebido').off('input').on('input', function() {
         const valorRecebido = Number(String($(this).val()).replace(',', '.')) || 0;
-        const troco = valorRecebido - totalVenda;
+        const troco = valorRecebido - saldoRestante;
         $('#trocoCalculado').text(`R$ ${Math.max(0, troco).toFixed(2).replace('.', ',')}`);
     });
 
@@ -8824,11 +9544,12 @@ function mostrarModalTroco() {
 
 function confirmarTroco() {
     const totalVenda = obterTotalVendaPDV();
+    const saldoRestante = obterSaldoRestantePdv(totalVenda);
 
     const valorRecebido = Number(String($('#valorRecebido').val()).replace(',', '.')) || 0;
 
-    if (valorRecebido < totalVenda) {
-        showNotification('Valor recebido deve ser maior ou igual ao total da venda.', 'warning');
+    if (valorRecebido < saldoRestante - 0.009) {
+        showNotification('Valor recebido deve ser maior ou igual ao saldo restante da venda.', 'warning');
         $('#valorRecebido').focus();
         return;
     }

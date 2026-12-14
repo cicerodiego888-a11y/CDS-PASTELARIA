@@ -391,6 +391,9 @@ function aplicarAlteracoesPosCriacao() {
   aplicarAlteracaoSegura('usuarios', `ALTER TABLE usuarios ADD COLUMN pode_alterar_senhas INTEGER DEFAULT 0`);
   // Hotfix RC2.2 — primeiro acesso: troca obrigatória (legado = 0)
   aplicarAlteracaoSegura('usuarios', `ALTER TABLE usuarios ADD COLUMN troca_senha_obrigatoria INTEGER DEFAULT 0`);
+  // PDV MULTIEMPRESA SPRINT 01 — abrangência de empresas do usuário:
+  // 'TODAS' (todas as ativas, inclusive futuras) | 'ESPECIFICAS' (só vínculos).
+  aplicarAlteracaoSegura('usuarios', `ALTER TABLE usuarios ADD COLUMN empresa_abrangencia TEXT DEFAULT 'ESPECIFICAS'`);
   // Garantir coluna criado_em na tabela auditoria (compatibilidade com migrações anteriores)
   aplicarAlteracaoSegura('auditoria', `ALTER TABLE auditoria ADD COLUMN criado_em DATETIME DEFAULT CURRENT_TIMESTAMP`);
 
@@ -431,6 +434,8 @@ function aplicarAlteracoesPosCriacao() {
     `ALTER TABLE produtos ADD COLUMN controla_estoque INTEGER DEFAULT 1`,
     // CDS-INSUMOS-PRODUTO-COMERCIALIZAVEL-01 — INSUMO opt-in para venda no Pedido
     `ALTER TABLE produtos ADD COLUMN comercializavel INTEGER NOT NULL DEFAULT 0`,
+    // BAR-02 — destino KDS no cadastro (COZINHA | BAR | NENHUM); NULL = fallback por tipo_item
+    `ALTER TABLE produtos ADD COLUMN setor_destino TEXT`,
     ...MIGRACOES_VOLUME_COMERCIAL
   ];
 
@@ -641,6 +646,7 @@ function aplicarAlteracoesPosCriacao() {
         `ALTER TABLE produtos ADD COLUMN utiliza_conversao INTEGER NOT NULL DEFAULT 0`
       );
       aplicarAlteracaoSegura('produtos', `ALTER TABLE produtos ADD COLUMN unidade_estoque TEXT`);
+  aplicarAlteracaoSegura('produtos', `ALTER TABLE produtos ADD COLUMN setor_destino TEXT`);
 
   // Sprint 2 — Vendas para Entrega: reserva de estoque (sem baixa definitiva)
   aplicarAlteracaoSegura('produtos', `ALTER TABLE produtos ADD COLUMN reservado_fiscal REAL DEFAULT 0`);
@@ -658,6 +664,10 @@ function aplicarAlteracoesPosCriacao() {
   aplicarAlteracaoSegura('vendas', `ALTER TABLE vendas ADD COLUMN operador_nome_snapshot TEXT`);
   aplicarAlteracaoSegura('vendas', `ALTER TABLE vendas ADD COLUMN terminal_tipo_snapshot TEXT`);
   aplicarAlteracaoSegura('vendas', `ALTER TABLE vendas ADD COLUMN pedido_id INTEGER`);
+  // Origem comercial da venda (cupom interno) — não entra no XML fiscal.
+  aplicarAlteracaoSegura('vendas', `ALTER TABLE vendas ADD COLUMN origem_venda_id INTEGER`);
+  aplicarAlteracaoSegura('vendas', `ALTER TABLE vendas ADD COLUMN origem_venda_codigo TEXT`);
+  aplicarAlteracaoSegura('vendas', `ALTER TABLE vendas ADD COLUMN origem_venda_nome TEXT`);
   // RC8.2 — snapshot imutável da Política Fiscal Comercial (MPFC)
   aplicarAlteracaoSegura('vendas', `ALTER TABLE vendas ADD COLUMN mpfc_politica_snapshot TEXT`);
   aplicarAlteracaoSegura(
@@ -1838,6 +1848,17 @@ function criarTabelas() {
     }
 
     try {
+      const { garantirSchemaOrigensVenda } = require('./services/vendas/origensVendaSchema');
+      garantirSchemaOrigensVenda(db, (schemaErr) => {
+        if (schemaErr) {
+          console.error('Erro ao garantir schema origens_venda:', schemaErr.message);
+        }
+      });
+    } catch (requireErr) {
+      console.error('Erro ao carregar schema origens_venda:', requireErr.message);
+    }
+
+    try {
       const { garantirSchemaBancario } = require('./motores/bancario/schema/bancarioSchema');
       garantirSchemaBancario(db, (schemaErr) => {
         if (schemaErr) {
@@ -1904,6 +1925,7 @@ function criarTabelas() {
         peso_medio_unidade REAL DEFAULT 0,
         preco_unidade REAL DEFAULT 0,
         comercializavel INTEGER NOT NULL DEFAULT 0,
+        setor_destino TEXT,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY (categoria_id) REFERENCES categorias(id),

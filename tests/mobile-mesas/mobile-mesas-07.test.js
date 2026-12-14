@@ -14,6 +14,17 @@ const MobileMesas = require('../../frontend/mobile-mesas/mobile-mesas.js');
 require('../../frontend/mobile-pdv/mobile-pdv.js');
 
 const Conf = globalThis.CdsMesasConferencia;
+const permissoesOperacionais = new Set([
+  'mesas_acessar',
+  'pedidos_criar',
+  'pedidos_editar',
+  'pedidos_enviar_cozinha',
+  'mesas_abrir_atendimento',
+  'mesas_transferir_atendimento',
+  'pdv'
+]);
+globalThis.temPermissaoIndividual = (permissao) => permissoesOperacionais.has(permissao);
+globalThis.podeAbrirPDV = () => permissoesOperacionais.has('pdv') || permissoesOperacionais.has('caixa');
 
 function armazenamento() {
   const dados = new Map();
@@ -297,6 +308,23 @@ test('MESAS-07 venda individual não altera o atendimento; consolidada fica docu
   assert.doesNotMatch(ler('frontend/mobile-mesas/mobile-mesas.js'), /venda-consolidada-mesa/);
 });
 
+test('MESAS-07 garçom com pedidos_editar sem PDV não vê finalizar pedido e ir ao PDV', () => {
+  const backup = new Set(permissoesOperacionais);
+  permissoesOperacionais.delete('pdv');
+  permissoesOperacionais.delete('caixa');
+  try {
+    const html = MobileMesas.htmlConferencia({
+      ctrl: { estado: { pedido: { id: 5, status: 'PEDIDO', itens: [] }, preparacao: { estado: 'EM_PREPARACAO' }, numero: 2 } }
+    });
+    assert.ok(permissoesOperacionais.has('pedidos_editar'));
+    assert.doesNotMatch(html, /finalizar-pdv/);
+    assert.doesNotMatch(html, /Finalizar pedido e ir para o PDV/);
+  } finally {
+    permissoesOperacionais.clear();
+    backup.forEach((p) => permissoesOperacionais.add(p));
+  }
+});
+
 test('MESAS-07 retorno do PDV para a mesa só vale para a mesma empresa e pedido', () => {
   const armaz = armazenamento();
   armaz.setItem('cdsMesaRetorno', JSON.stringify({ mesa_id: 2, pedido_id: 5, empresa: 1 }));
@@ -309,7 +337,7 @@ test('MESAS-07 retorno do PDV para a mesa só vale para a mesma empresa e pedido
   armaz.setItem('cdsMesaRetorno', 'lixo');
   assert.equal(globalThis.MobilePdv.destinoRetornoMesa(armaz, 1, 5), null);
   assert.match(ler('frontend/mobile-pdv/index.html'), /id="mv-voltar-mesa"/);
-  assert.match(ler('frontend/mobile-pdv/index.html'), /id="mv-voltar-mesa-fim"/);
+  assert.match(ler('frontend/mobile-pdv/mobile-pdv.js'), /\$\('mv-voltar-mesa'\)\.href = retornoMesa/);
 });
 
 test('MESAS-07 sessão expirada no handoff pede novo login em vez de navegar', async () => {
@@ -334,11 +362,11 @@ test('conferência recupera despacho da mesa e oferece reprocessamento apenas qu
     ctrl.finalizar(leitura.pedido, { numero: 2 });
     const html = MobileMesas.htmlConferencia({ ctrl });
     if (status === 'FALHA') {
-      assert.match(html, /envio ao KDS não confirmado/);
+      assert.match(html, /despacho ao KDS não registrado/);
       assert.match(html, /DESTINO_PENDENTE/);
       assert.match(html, /Reprocessar envio ao KDS/);
     } else {
-      assert.match(html, /Envio ao KDS confirmado/);
+      assert.match(html, /Despacho ao KDS registrado/);
       assert.doesNotMatch(html, /data-acao="enviar"/);
     }
   }
@@ -432,7 +460,7 @@ test('seleção de mesa ocupada mantém identificador até o payload do pedido',
     empresaId: 1,
     fetchJson: async (method, rota) => {
       chamadas.push({ method, rota });
-      if (rota === '/mesas/situacao') return { itens: [{ id: 2, numero: 12, empresa_id: 1, ativo: true, situacao: 'OCUPADA', atendimento: { id: 9 } }] };
+      if (rota === '/mesas/situacao?escopo=estabelecimento') return { itens: [{ id: 2, numero: 12, empresa_id: 1, ativo: true, situacao: 'OCUPADA', atendimento: { id: 9 } }] };
       if (rota === '/mesas/2/atendimento') return { situacao: 'OCUPADA', numero: 12, atendimento: { id: 9 } };
       if (rota === '/mesas/2/atendimento/pedidos') return { pedidos: [] };
       throw new Error('Rota inesperada: ' + rota);
@@ -462,7 +490,7 @@ test('mobile abre mesa sem cliente, com nome livre ou com cliente cadastrado', a
       permitirClienteNomeLivre: true,
       aoIrParaPedidos: (ctx) => { lancamento = ctx; },
       fetchJson: async (method, rota, body) => {
-        if (rota === '/mesas/situacao') return { itens: [{ id: 2, numero: 12, empresa_id: 1, ativo: true, situacao }] };
+        if (rota === '/mesas/situacao?escopo=estabelecimento') return { itens: [{ id: 2, numero: 12, empresa_id: 1, ativo: true, situacao }] };
         if (rota === '/mesas/2/atendimento' && method === 'POST') {
           chamadas.push(body);
           situacao = 'OCUPADA';

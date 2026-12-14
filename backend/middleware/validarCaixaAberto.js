@@ -144,14 +144,57 @@ function validarCaixaAberto(req, res, next) {
           return;
         }
 
-        req.caixaSessaoId = sessao.id;
-        req.caixaId = turnoId;
-        req.caixaConfigId = sessao.caixa_id || null;
-        req.terminalId = terminalId || sessao.terminal_id || null;
-        req.operadorId = idDeclaradoDoUsuario(req.user);
-        req.caixaSessao = sessao;
+        // Sprint 02/03 — posse da sessão de caixa:
+        // - próprio operador: segue fluxo normal;
+        // - caixa de terceiro: SÓ passa quando a rota marcou
+        //   req.permitirFechamentoTerceiro E o usuário tem
+        //   'fechar_caixa_terceiros' explícita na empresa (sem bypass admin
+        //   no caminho de fechamento; admin genérico não autoriza financeiro).
+        const operadorSessao = sessao.operador_id != null ? Number(sessao.operador_id) : null;
+        const uidReq = req.user && (req.user.id != null ? req.user.id : req.user.usuario_id);
+        const deTerceiro = Number.isInteger(operadorSessao) && operadorSessao > 0
+          && uidReq != null
+          && Number(operadorSessao) !== Number(uidReq);
 
-        next();
+        const concluir = () => {
+          req.caixaSessaoId = sessao.id;
+          req.caixaId = turnoId;
+          req.caixaConfigId = sessao.caixa_id || null;
+          req.terminalId = terminalId || sessao.terminal_id || null;
+          req.operadorId = idDeclaradoDoUsuario(req.user);
+          req.caixaSessao = sessao;
+          next();
+        };
+
+        if (deTerceiro && req.permitirFechamentoTerceiro) {
+          const FechamentoSrv = require('../services/caixa/CaixaFechamentoIndividualService');
+          return FechamentoSrv.temPermissaoCaixaEstrita(req.user, empresaId, 'fechar_caixa_terceiros', { db })
+            .then((okTerceiro) => {
+              if (!okTerceiro) {
+                return res.status(403).json({
+                  error: 'Sem permissão específica para fechar caixa de outro funcionário nesta empresa.',
+                  code: 'FECHAR_CAIXA_TERCEIRO_NEGADO',
+                  empresa_id: empresaId
+                });
+              }
+              req.caixaSessaoTerceiro = true;
+              concluir();
+            })
+            .catch((permErr) => res.status(500).json({ error: permErr.message }));
+        }
+
+        if (deTerceiro) {
+          const { administradorOperacional } = require('../services/empresas/UsuarioEmpresaService');
+          if (!administradorOperacional(req.user)) {
+            return res.status(403).json({
+              error: 'Esta sessão de caixa pertence a outro funcionário.',
+              code: 'CAIXA_OUTRO_OPERADOR',
+              empresa_id: empresaId
+            });
+          }
+        }
+
+        concluir();
       });
     });
   });

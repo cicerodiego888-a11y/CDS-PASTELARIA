@@ -50,6 +50,29 @@
   flex: 1 1 auto;
 }
 
+#empresaPdvTopo {
+  font-size: 12px;
+  font-weight: 700;
+  max-width: 340px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: #1d4ed8;
+  color: #fff;
+}
+
+#empresaPdvTopo small {
+  font-weight: 400;
+  opacity: 0.85;
+}
+
+#empresaPdvTopo.empresa-topo-pdv--vazia {
+  background: #b45309;
+  font-weight: 600;
+}
+
 #operadorPdv {
   font-size: 12px;
   max-width: 220px;
@@ -1103,6 +1126,15 @@
   padding: 10px 14px;
   background: #374151;
   color: #fff;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+
+.pdv-calc-flutuante.pdv-calc-arrastando,
+.pdv-calc-flutuante.pdv-calc-arrastando .pdv-calc-flutuante-header {
+  cursor: grabbing;
 }
 
 .pdv-calc-fechar {

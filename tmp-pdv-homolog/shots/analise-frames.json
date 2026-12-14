@@ -1,0 +1,42 @@
+{
+ "01-idle-fab.png": {
+  "w": 22,
+  "h": 72,
+  "opaquePx": 1200,
+  "pct": 75.8,
+  "coresDistintas": 97,
+  "hash": 3354586883
+ },
+ "02-dormindo-fab.png": {
+  "w": 22,
+  "h": 72,
+  "opaquePx": 1024,
+  "pct": 64.6,
+  "coresDistintas": 98,
+  "hash": 2680022825
+ },
+ "03-acordando-fab.png": {
+  "w": 22,
+  "h": 72,
+  "opaquePx": 739,
+  "pct": 46.7,
+  "coresDistintas": 92,
+  "hash": 4025871699
+ },
+ "04-acordado-fab.png": {
+  "w": 22,
+  "h": 72,
+  "opaquePx": 1125,
+  "pct": 71,
+  "coresDistintas": 93,
+  "hash": 3566544451
+ },
+ "99-pdv-real.png": {
+  "w": 1350,
+  "h": 709,
+  "opaquePx": 957150,
+  "pct": 100,
+  "coresDistintas": 611,
+  "hash": 2586843731
+ }
+}

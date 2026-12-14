@@ -14,7 +14,7 @@
         root.CdsCozinhaKds.parar();
       }
 
-      const painel = api.montarNoNavegador(root);
+      const painel = api.montarNoNavegador(root, opts || {});
       root.CdsCozinhaKds = painel;
       const host = root.document && root.document.getElementById('page-content');
       return painel.iniciar(host, opts);
@@ -423,8 +423,7 @@
     return codigo ? `${msg} (${codigo})` : msg;
   }
 
-  /** Lê unidade_cozinha_id do JWT armazenado (somente UI; autoridade é o backend). */
-  function lerUnidadeCozinhaDoToken(token) {
+  function decodificarPayloadJwt(token) {
     if (!token || typeof token !== 'string') return null;
     const partes = token.split('.');
     if (partes.length < 2) return null;
@@ -434,12 +433,36 @@
       const json = typeof atob === 'function'
         ? atob(padded)
         : Buffer.from(padded, 'base64').toString('utf8');
-      const payload = JSON.parse(json);
-      const id = Number(payload && payload.unidade_cozinha_id);
-      return Number.isInteger(id) && id > 0 ? id : null;
+      return JSON.parse(json);
     } catch (_e) {
       return null;
     }
+  }
+
+  /** Lê unidade_cozinha_id do JWT armazenado (somente UI; autoridade é o backend). */
+  function lerUnidadeCozinhaDoToken(token) {
+    const payload = decodificarPayloadJwt(token);
+    const id = Number(payload && payload.unidade_cozinha_id);
+    return Number.isInteger(id) && id > 0 ? id : null;
+  }
+
+  function lerSetorKdsDoToken(token) {
+    const payload = decodificarPayloadJwt(token);
+    const setor = String(payload && payload.setor_kds || '').trim().toUpperCase();
+    return setor === 'BAR' || setor === 'COZINHA' ? setor : null;
+  }
+
+  function normalizarSetorFixo(raw) {
+    const setor = String(raw || '').trim().toUpperCase();
+    return setor === 'BAR' || setor === 'COZINHA' ? setor : null;
+  }
+
+  /** Query do painel: setor da página (BAR/COZINHA) para os dois painéis na mesma unidade. */
+  function sufixoQuerySetorKds(estado) {
+    const setor = normalizarSetorFixo(
+      (estado && estado.setorFixo) || (estado && estado.setorKds) || (estado && estado.setorSelecionado)
+    );
+    return setor ? `&setor_kds=${encodeURIComponent(setor)}` : '';
   }
 
   /**
@@ -493,38 +516,88 @@
         const sel = Number(estado.unidadeSelecionadaId) === Number(u.id) ? ' checked' : '';
         const codigo = u.codigo ? String(u.codigo) : `Unidade #${u.id}`;
         return `<label class="kds-selecao__opcao${sel ? ' kds-selecao__opcao--ativa' : ''}">
-          <input type="radio" name="kds-unidade" value="${escapar(u.id)}"${sel}>
+          <input type="radio" name="kds-unidade" value="${escapar(u.id)}"${sel}
+            data-setor-sugerido="${escapar(u.setor_sugerido || 'COZINHA')}">
           <span class="kds-selecao__opcao-texto">
             <span class="kds-selecao__codigo">${escapar(codigo)}</span>
             <span class="kds-selecao__id">ID ${escapar(u.id)}</span>
           </span>
         </label>`;
       }).join('');
-      corpo = `<div class="kds-selecao__lista" role="radiogroup" aria-label="Unidades de cozinha">${opcoes}</div>`;
+      const setorFixo = estado.setorFixo === 'BAR' || estado.setorFixo === 'COZINHA' ? estado.setorFixo : null;
+      const setorAtual = setorFixo
+        || (String(estado.setorSelecionado || 'COZINHA').toUpperCase() === 'BAR' ? 'BAR' : 'COZINHA');
+      let blocoSetor = '';
+      if (setorFixo) {
+        blocoSetor = `
+          <p class="kds-selecao__intro" style="margin-top:16px">Setor desta estação</p>
+          <div class="kds-selecao__lista">
+            <div class="kds-selecao__opcao kds-selecao__opcao--ativa kds-selecao__opcao--fixo">
+              <span class="kds-selecao__opcao-texto">
+                <span class="kds-selecao__codigo">${escapar(setorFixo === 'BAR' ? 'BAR' : 'COZINHA')}</span>
+                <span class="kds-selecao__id">${escapar(setorFixo === 'BAR'
+                  ? 'Painel exclusivo do bar'
+                  : 'Painel exclusivo da cozinha')}</span>
+              </span>
+            </div>
+          </div>
+          <p class="kds-selecao__intro">${escapar(setorFixo === 'BAR'
+            ? 'Este painel mostra somente itens destinados ao BAR.'
+            : 'Este painel mostra somente itens destinados à COZINHA.')}</p>`;
+      } else {
+        const setores = ['COZINHA', 'BAR'].map((setor) => {
+          const ativo = setorAtual === setor ? ' checked' : '';
+          const rotulo = setor === 'BAR' ? 'BAR (bebidas)' : 'COZINHA (pastéis)';
+          return `<label class="kds-selecao__opcao${ativo ? ' kds-selecao__opcao--ativa' : ''}">
+            <input type="radio" name="kds-setor" value="${setor}"${ativo}>
+            <span class="kds-selecao__opcao-texto">
+              <span class="kds-selecao__codigo">${escapar(rotulo)}</span>
+            </span>
+          </label>`;
+        }).join('');
+        blocoSetor = `
+          <p class="kds-selecao__intro" style="margin-top:16px">Setor desta estação</p>
+          <div class="kds-selecao__lista" role="radiogroup" aria-label="Setor KDS">${setores}</div>
+          <p class="kds-selecao__intro">BAR mostra só itens do bar. COZINHA mostra itens da cozinha.</p>`;
+      }
+      corpo = `
+        <div class="kds-selecao__lista" role="radiogroup" aria-label="Unidades de cozinha">${opcoes}</div>
+        ${blocoSetor}`;
     }
     const podeConfirmar = !estado.selecaoCarregando
       && !estado.selecaoConfirmando
       && Number.isInteger(Number(estado.unidadeSelecionadaId))
       && Number(estado.unidadeSelecionadaId) > 0
-      && (estado.unidadesDisponiveis || []).some((u) => Number(u.id) === Number(estado.unidadeSelecionadaId));
+      && (estado.unidadesDisponiveis || []).some((u) => Number(u.id) === Number(estado.unidadeSelecionadaId))
+      && (estado.setorSelecionado === 'COZINHA' || estado.setorSelecionado === 'BAR');
+    const eyebrow = estado.setorFixo === 'BAR' ? 'Bar · KDS' : 'Cozinha · KDS';
+    const tituloSelecao = estado.setorFixo
+      ? `Selecione a unidade · ${estado.setorFixo}`
+      : 'Selecione unidade e setor';
+    const introSelecao = estado.setorFixo === 'BAR'
+      ? 'Escolha a unidade operacional desta estação do BAR.'
+      : (estado.setorFixo === 'COZINHA'
+        ? 'Escolha a unidade operacional desta estação da COZINHA.'
+        : 'Escolha a unidade operacional e o setor (COZINHA ou BAR) desta estação.');
     return `
-      <div class="kds-painel kds-selecao" data-painel-kds-selecao="1">
+      <div class="kds-painel kds-selecao${estado.setorFixo === 'BAR' ? ' kds-painel--bar' : ''}" data-painel-kds-selecao="1"
+        data-setor-fixo="${escapar(estado.setorFixo || '')}">
         <div class="kds-selecao__palco">
           <div class="kds-selecao__card">
             <header class="kds-selecao__cabeca">
-              <p class="kds-selecao__eyebrow">Cozinha · KDS</p>
-              <h1 class="kds-selecao__titulo">Selecione a unidade</h1>
+              <p class="kds-selecao__eyebrow">${escapar(eyebrow)}</p>
+              <h1 class="kds-selecao__titulo">${escapar(tituloSelecao)}</h1>
               <p class="kds-selecao__empresa">${escapar(empresa)}</p>
             </header>
             <p class="kds-selecao__intro">
-              Escolha a unidade operacional autorizada para esta sessão.
+              ${escapar(introSelecao)}
             </p>
             ${aviso}
             ${corpo}
             <div class="kds-selecao__acoes">
               <button type="button" class="kds-btn-atualizar kds-selecao__confirmar" data-acao="confirmar-unidade"
                 ${podeConfirmar ? '' : 'disabled'}>
-                ${estado.selecaoConfirmando ? 'Confirmando…' : 'Confirmar unidade'}
+                ${estado.selecaoConfirmando ? 'Confirmando…' : 'Confirmar unidade e setor'}
               </button>
               <button type="button" class="kds-btn-secundario" data-acao="recarregar-unidades"
                 ${estado.selecaoCarregando || estado.selecaoConfirmando ? 'disabled' : ''}>
@@ -536,8 +609,16 @@
       </div>`;
   }
 
+  function temPermissaoCozinha(permissao) {
+    return typeof globalThis.temPermissaoIndividual === 'function'
+      ? globalThis.temPermissaoIndividual(permissao)
+      : false;
+  }
+
   function htmlItem(item, operacoesEmCurso, retiradasEmCurso, card, instante) {
     const estado = String(item.estado_preparacao || '').toUpperCase();
+    const podeConsultarCozinha = temPermissaoCozinha('cozinha_visualizar');
+    if (!podeConsultarCozinha) return '';
     const operando = !!(operacoesEmCurso && operacoesEmCurso[item.id]);
     const tempos = calcularTemposItem(card, item, instante);
     let acao = '';
@@ -548,22 +629,22 @@
     const rodadaRetiradaLegada = card.retirada_estado === 'RETIRADA' && !retiradaComprovada;
     const bloqueioPreparo = somenteLeitura || retiradaComprovada || pedidoCancelado;
     if (!bloqueioPreparo && estado === 'AGUARDANDO') {
-      acao = `<div class="kds-item__acoes">
+      acao = temPermissaoCozinha('cozinha_iniciar_preparacao') ? `<div class="kds-item__acoes">
         <button type="button" class="kds-btn-operacao" data-acao="iniciar-preparo" data-item-id="${escapar(item.id)}"
           ${operando ? 'disabled' : ''}>
           ${operando ? 'PROCESSANDO…' : 'INICIAR PREPARO'}
         </button>
-      </div>`;
+      </div>` : '';
     } else if (!bloqueioPreparo && estado === 'EM_PREPARACAO') {
       acao = `<div class="kds-item__acoes">
-        ${card.retirada_estado === 'PENDENTE' ? `<button type="button" class="kds-btn-operacao"
+        ${card.retirada_estado === 'PENDENTE' && temPermissaoCozinha('cozinha_voltar_aguardando') ? `<button type="button" class="kds-btn-operacao"
           data-acao="voltar-aguardando" data-item-id="${escapar(item.id)}" ${operando ? 'disabled' : ''}>
           ${operando ? 'PROCESSANDO…' : 'VOLTAR PARA AGUARDANDO'}
         </button>` : ''}
-        <button type="button" class="kds-btn-operacao kds-btn-operacao--pronto"
+        ${temPermissaoCozinha('cozinha_marcar_pronto') ? `<button type="button" class="kds-btn-operacao kds-btn-operacao--pronto"
           data-acao="marcar-pronto" data-item-id="${escapar(item.id)}" ${operando ? 'disabled' : ''}>
           ${operando ? 'PROCESSANDO…' : 'MARCAR COMO PRONTO'}
-        </button>
+        </button>` : ''}
       </div>`;
     } else if (estado === 'PRONTO') {
       const operador = item.operador_pronto_id != null
@@ -580,7 +661,8 @@
       && !retiradaComprovada
       && (!pedidoCancelado || (item.qty_pendente_retirada != null && pendenteLedger > 0));
     if (!somenteLeitura && podeCancelarItem
-      && ['AGUARDANDO', 'EM_PREPARACAO', 'PRONTO'].includes(estado)) {
+      && ['AGUARDANDO', 'EM_PREPARACAO', 'PRONTO'].includes(estado)
+      && temPermissaoCozinha('cozinha_cancelar_item')) {
       acao += `<div class="kds-item__acoes"><button type="button" class="kds-btn-operacao kds-btn-operacao--cancelar"
         data-acao="cancelar-item" data-item-id="${escapar(item.id)}" ${operando ? 'disabled' : ''}>
         CANCELAR ITEM
@@ -647,7 +729,7 @@
       && item.qty_pendente_retirada != null
       && Number.isSafeInteger(quantidadeDisponivelRetirada)
       && quantidadeDisponivelRetirada > 0
-      ? `<div class="kds-item__acoes">
+      ? temPermissaoCozinha('cozinha_confirmar_retirada') ? `<div class="kds-item__acoes">
           <div class="kds-item__quantidade">
             <span>Retirar quantidade</span>
             <output>${escapar(formatarMilessimosUI(quantidadeDisponivelRetirada))}</output>
@@ -657,7 +739,7 @@
             ${operando || quantidadeEmCurso ? 'disabled' : ''}>
             CONFIRMAR RETIRADA
           </button>
-        </div>`
+        </div>` : ''
       : '';
     const statusLedger = item.qty_pendente_retirada == null
       ? '<div class="kds-item__obs">Ledger individual indisponível; retirada bloqueada.</div>'
@@ -713,7 +795,8 @@
       && !card.retirada_parcial
       && !card.retirada_por_item
       && card.retirada_estado === 'PENDENTE'
-      && card.estado_preparacao !== 'CANCELADA')
+      && card.estado_preparacao !== 'CANCELADA'
+      && temPermissaoCozinha('cozinha_cancelar_rodada'))
       ? `<div class="kds-card__acoes">
           <button type="button" class="kds-btn-operacao kds-btn-operacao--cancelar"
             data-acao="cancelar-rodada" data-rodada-id="${escapar(card.id)}">
@@ -956,6 +1039,12 @@
   }
 
   function htmlPainel(estado, instante, podeAcessarGestao) {
+    const podeGerenciarTurno = typeof globalThis.temPermissaoIndividual === 'function'
+      ? globalThis.temPermissaoIndividual('cozinha_gerenciar_turno')
+      : false;
+    const podeGerenciarEstrutura = typeof globalThis.temPermissaoIndividual === 'function'
+      ? globalThis.temPermissaoIndividual('cozinha_gerenciar_estrutura')
+      : false;
     const dist = estado.distribuicao || distribuirPorEstado(estado.rodadas || []);
     const operacoesEmCurso = estado.acoesEmCurso || {};
     const retiradasEmCurso = estado.retiradasEmCurso || {};
@@ -977,6 +1066,7 @@
     }
 
     const unidade = estado.unidadeId != null ? `Unidade #${estado.unidadeId}` : 'Unidade —';
+    const setorTitulo = estado.setorKds === 'BAR' ? 'BAR' : 'COZINHA';
     const empresa = estado.empresaRotulo || (estado.empresaId != null ? `Empresa #${estado.empresaId}` : 'Empresa —');
     const aviso = estado.erro
       ? `<div class="kds-aviso" role="alert">${escapar(estado.erro)}</div>`
@@ -989,7 +1079,7 @@
       : '';
 
     const corpoVazioInicial = estado.carregando && !(estado.rodadas && estado.rodadas.length) && !estado.erro
-      ? `<div class="kds-carregando-global">Carregando painel da cozinha…</div>`
+      ? `<div class="kds-carregando-global">Carregando painel ${setorTitulo === 'BAR' ? 'do bar' : 'da cozinha'}…</div>`
       : `<div class="kds-colunas">
           ${htmlColuna('AGUARDANDO', dist.AGUARDANDO || [], operacoesEmCurso, retiradasEmCurso, instante)}
           ${htmlColuna('EM_PREPARACAO', dist.EM_PREPARACAO || [], operacoesEmCurso, retiradasEmCurso, instante)}
@@ -1005,15 +1095,17 @@
       </div>`;
 
     return `
-      <div class="kds-painel" data-painel-kds="1">
+      <div class="kds-painel${setorTitulo === 'BAR' ? ' kds-painel--bar' : ''}" data-painel-kds="1"
+        data-setor-kds="${escapar(setorTitulo)}">
         <header class="kds-cabecalho">
           <div>
             <div class="kds-cabecalho__marca">CDS Sistemas</div>
-            <h1 class="kds-cabecalho__titulo">Cozinha <span>(KDS)</span></h1>
+            <h1 class="kds-cabecalho__titulo">${escapar(setorTitulo)} <span>(KDS)</span></h1>
             <div class="kds-cabecalho__meta">
               <strong>${escapar(empresa)}</strong>
               · ${escapar(unidade)}
-              · Cozinha: <strong>${escapar(estado.turnoEstado)}</strong>
+              · Setor: <strong>${escapar(setorTitulo)}</strong>
+              · Turno: <strong>${escapar(estado.turnoEstado)}</strong>
               ${estado.turno ? `· Responsável: ${escapar(estado.turno.abertura_operador_nome || estado.turno.abertura_operador_id)} · Aberta em ${escapar(estado.turno.abertura_em || '')}` : ''}
               · Última atualização: <strong data-kds-ultima>${escapar(ultima)}</strong>
             </div>
@@ -1027,12 +1119,13 @@
               title="Voltar para a seleção de unidade de cozinha">
               Trocar unidade
             </button>
-            ${estado.turnoEstado === 'ABERTA'
-              ? `<button type="button" class="kds-btn-secundario" data-acao="fechar-turno">FECHAR COZINHA</button>`
-              : `<button type="button" class="kds-btn-atualizar" data-acao="abrir-turno" ${estado.abrindoTurno ? 'disabled' : ''}>
-                  ${estado.abrindoTurno ? 'ABRINDO…' : 'ABRIR COZINHA'}
-                </button>`}
-            ${podeAcessarGestao
+            ${podeGerenciarTurno && estado.turnoEstado === 'ABERTA'
+              ? `<button type="button" class="kds-btn-secundario" data-acao="fechar-turno">${setorTitulo === 'BAR' ? 'FECHAR BAR' : 'FECHAR COZINHA'}</button>`
+              : podeGerenciarTurno
+              ? `<button type="button" class="kds-btn-atualizar" data-acao="abrir-turno" ${estado.abrindoTurno ? 'disabled' : ''}>
+                  ${estado.abrindoTurno ? 'ABRINDO…' : (setorTitulo === 'BAR' ? 'ABRIR BAR' : 'ABRIR COZINHA')}
+                </button>` : ''}
+            ${podeAcessarGestao && podeGerenciarEstrutura && setorTitulo !== 'BAR'
               ? `<button type="button" class="kds-btn-secundario" data-acao="gestao-cozinha">GESTÃO DA COZINHA</button>`
               : ''}
             ${estado.turnoPendencias.length
@@ -1115,6 +1208,12 @@
       teveSucesso: false,
       unidadesDisponiveis: [],
       unidadeSelecionadaId: null,
+      setorFixo: normalizarSetorFixo(deps.setorFixo),
+      paginaAtiva: deps.paginaAtiva || null,
+      setorSelecionado: normalizarSetorFixo(deps.setorFixo) || 'COZINHA',
+      setorKds: null,
+      fingerprintRodadas: '',
+      pushAtivo: false,
       selecaoCarregando: false,
       selecaoConfirmando: false,
       selecaoErro: '',
@@ -1183,7 +1282,8 @@
         const indiceCancelados = cancelados.indice;
         const cursorRetirados = retirados.cursores[retirados.indice];
         const cursorCancelados = cancelados.cursores[indiceCancelados];
-        const data = await fetchJson('GET', `/cozinha/preparacao/painel?limite=${LIMITE_PAINEL}&offset=0&historicos=1&paginacao=cursor&incluir_pedidos_cancelados=${estado.mostrarPedidosCancelados ? '1' : '0'}${cursorRetirados ? `&cursor_retirados=${encodeURIComponent(cursorRetirados)}` : ''}${cursorCancelados ? `&cursor_cancelados=${encodeURIComponent(cursorCancelados)}` : ''}`);
+        const qSetor = sufixoQuerySetorKds(estado);
+        const data = await fetchJson('GET', `/cozinha/preparacao/painel?limite=${LIMITE_PAINEL}&offset=0&historicos=1&paginacao=cursor&incluir_pedidos_cancelados=${estado.mostrarPedidosCancelados ? '1' : '0'}${cursorRetirados ? `&cursor_retirados=${encodeURIComponent(cursorRetirados)}` : ''}${cursorCancelados ? `&cursor_cancelados=${encodeURIComponent(cursorCancelados)}` : ''}${qSetor}`);
         const turnoStatus = await fetchJson('GET', '/cozinha/turnos/status');
         if (turnoStatus && typeof turnoStatus === 'object') {
           estado.turnoEstado = turnoStatus.estado || 'FECHADA';
@@ -1191,6 +1291,7 @@
           estado.turnoPendencias = Array.isArray(estado.turnoPendencias) ? estado.turnoPendencias : [];
         }
         if (!estado.ativo || ticket !== seq) return { obsoleta: true };
+        const rodadasAntes = estado.rodadas || [];
         estado.rodadas = Array.isArray(data && data.rodadas) ? data.rodadas : [];
         if (estado.paginasCancelados === cancelados && cancelados.indice === indiceCancelados
           && data.historico_cancelados && Array.isArray(data.historico_cancelados.rodadas)) {
@@ -1233,7 +1334,7 @@
           const indice = paginas.indice;
           const cursor = paginas.cursores[indice];
           try {
-            const legado = await fetchJson('GET', `/cozinha/preparacao/painel?historico=legado&limite=${LIMITE_PAINEL}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
+            const legado = await fetchJson('GET', `/cozinha/preparacao/painel?historico=legado&limite=${LIMITE_PAINEL}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}${qSetor}`);
             if (!estado.ativo || ticket !== seq) return { obsoleta: true };
             if (estado.mostrarLegado && estado.paginasLegado === paginas && paginas.indice === indice) {
               if (!legado || !Array.isArray(legado.registros)) throw new Error('Resposta inválida do histórico legado.');
@@ -1254,10 +1355,40 @@
         estado.total = data && data.total != null ? Number(data.total) : estado.rodadas.length;
         estado.ordenacao = data && data.ordenacao ? data.ordenacao : null;
         if (data && data.unidade_id != null) estado.unidadeId = Number(data.unidade_id);
+        // Painel exclusivo mantém o setor da página; JWT único não pode sobrescrever.
+        if (estado.setorFixo) {
+          estado.setorKds = estado.setorFixo;
+        } else if (data && (data.setor_kds === 'BAR' || data.setor_kds === 'COZINHA')) {
+          estado.setorKds = data.setor_kds;
+        }
         if (data && data.empresa_id != null) estado.empresaId = Number(data.empresa_id);
         estado.ultimaAtualizacao = agora();
         estado.erro = '';
         estado.teveSucesso = true;
+        if (deps.pushApi && typeof deps.pushApi.detectarNovasRodadas === 'function') {
+          const novas = deps.pushApi.detectarNovasRodadas(rodadasAntes, estado.rodadas);
+          const fp = deps.pushApi.fingerprintRodadas(estado.rodadas);
+          if (estado.fingerprintRodadas === '') {
+            estado.fingerprintRodadas = fp;
+          } else {
+            const mudou = fp && fp !== estado.fingerprintRodadas;
+            estado.fingerprintRodadas = fp;
+            if (novas.length > 0 || mudou) {
+              const primeira = novas[0] || null;
+              if (primeira) {
+                const rid = primeira.id || primeira.rodada_id;
+                deps.pushApi.notificarLocal({
+                  titulo: 'Novo pedido no KDS',
+                  corpo: primeira.mesa_numero != null
+                    ? `Mesa ${primeira.mesa_numero} · Rodada ${rid}`
+                    : `Rodada ${rid}`,
+                  tag: `kds-rodada-${rid}`,
+                  rodada_id: rid
+                });
+              }
+            }
+          }
+        }
         return { ok: true, data };
       } catch (err) {
         if (!estado.ativo || ticket !== seq) return { obsoleta: true };
@@ -1765,9 +1896,25 @@
       }
     }
 
-    function definirUnidadeSelecionada(id) {
+    function definirUnidadeSelecionada(id, setorSugerido) {
       const n = Number(id);
       estado.unidadeSelecionadaId = Number.isInteger(n) && n > 0 ? n : null;
+      if (estado.setorFixo) {
+        estado.setorSelecionado = estado.setorFixo;
+      } else if (setorSugerido === 'BAR' || setorSugerido === 'COZINHA') {
+        estado.setorSelecionado = setorSugerido;
+      }
+      publicar();
+    }
+
+    function definirSetorSelecionado(setor) {
+      if (estado.setorFixo) {
+        estado.setorSelecionado = estado.setorFixo;
+        publicar();
+        return;
+      }
+      const valor = String(setor || '').toUpperCase();
+      estado.setorSelecionado = valor === 'BAR' ? 'BAR' : 'COZINHA';
       publicar();
     }
 
@@ -1779,12 +1926,15 @@
         publicar();
         return { ok: false };
       }
+      if (estado.setorFixo) estado.setorSelecionado = estado.setorFixo;
+      const setor = estado.setorSelecionado === 'BAR' ? 'BAR' : 'COZINHA';
       estado.selecaoConfirmando = true;
       estado.selecaoErro = '';
       publicar();
       try {
         const data = await fetchJson('POST', '/cozinha/sessao/unidade', {
-          unidade_cozinha_id: id
+          unidade_cozinha_id: id,
+          setor_kds: setor
         });
         if (!estado.ativo) return { ignorada: true };
         if (!data || !data.token) {
@@ -1804,9 +1954,16 @@
         if (!estado.ativo) return { ignorada: true };
         estado.modo = 'painel';
         estado.unidadeId = unidadeToken;
+        estado.setorKds = (data && data.setor_kds) || setor;
         estado.selecaoConfirmando = false;
         iniciarCronometros();
         publicar();
+        if (deps.pushApi && typeof deps.pushApi.iniciar === 'function') {
+          deps.pushApi.iniciar().then((r) => {
+            estado.pushAtivo = !!(r && r.ok);
+            publicar();
+          }).catch(() => { /* push opcional */ });
+        }
         await atualizar({ silencioso: false });
         agendar();
         return { ok: true, data };
@@ -1823,13 +1980,28 @@
     async function iniciar(opts) {
       estado.ativo = true;
       estado.erro = '';
+      if (opts && opts.setorFixo) {
+        estado.setorFixo = normalizarSetorFixo(opts.setorFixo) || estado.setorFixo;
+      }
+      if (opts && opts.paginaAtiva) estado.paginaAtiva = opts.paginaAtiva;
+      if (estado.setorFixo) estado.setorSelecionado = estado.setorFixo;
       const unidadeJwt = opts && opts.unidadeJwt != null
         ? opts.unidadeJwt
         : (typeof deps.lerUnidadeJwt === 'function' ? deps.lerUnidadeJwt() : null);
+      const setorJwt = typeof deps.lerSetorJwt === 'function' ? deps.lerSetorJwt() : null;
+      // Unidade já claimada: BAR e COZINHA podem abrir juntos (mesmo JWT/unidade).
+      // O filtro do setor vem da página (setorFixo) via query setor_kds — não do JWT.
       if (unidadeJwt) {
         estado.modo = 'painel';
         estado.unidadeId = unidadeJwt;
+        estado.setorKds = estado.setorFixo || setorJwt || estado.setorSelecionado;
         iniciarCronometros();
+        if (deps.pushApi && typeof deps.pushApi.iniciar === 'function') {
+          deps.pushApi.iniciar().then((r) => {
+            estado.pushAtivo = !!(r && r.ok);
+            publicar();
+          }).catch(() => { /* push opcional */ });
+        }
         await atualizar({ silencioso: false });
         agendar();
         return estado;
@@ -1879,6 +2051,12 @@
     }
 
     async function abrirTurno() {
+      if (typeof globalThis.temPermissaoIndividual === 'function'
+        && !globalThis.temPermissaoIndividual('cozinha_gerenciar_turno')) {
+        estado.turnoErro = 'Sem permissão para abrir o turno da Cozinha.';
+        publicar();
+        return { erro: new Error(estado.turnoErro) };
+      }
       if (estado.abrindoTurno) return { ignorada: true };
       estado.turnoErro = '';
       estado.abrindoTurno = true;
@@ -1901,6 +2079,12 @@
     }
 
     async function fecharTurno() {
+      if (typeof globalThis.temPermissaoIndividual === 'function'
+        && !globalThis.temPermissaoIndividual('cozinha_gerenciar_turno')) {
+        estado.turnoErro = 'Sem permissão para fechar o turno da Cozinha.';
+        publicar();
+        return { erro: new Error(estado.turnoErro) };
+      }
       estado.turnoErro = '';
       try {
         const data = await fetchJson('POST', '/cozinha/turnos/fechar', { tipo: 'NORMAL' });
@@ -1964,6 +2148,7 @@
       mudarPaginaHistorico,
       carregarUnidadesDisponiveis,
       definirUnidadeSelecionada,
+      definirSetorSelecionado,
       confirmarUnidade,
       voltarParaSelecao,
       abrirTurno,
@@ -2265,17 +2450,28 @@
     return { solicitar, fechar: () => { if (fecharAtual) fecharAtual(); } };
   }
 
-  function montarNoNavegador(global) {
+  function montarNoNavegador(global, optsMontagem) {
     const contexto = global.CdsEmpresaContexto;
     const empresa = contexto && contexto.lerEmpresa ? contexto.lerEmpresa() : null;
     const solicitador = criarSolicitadorCancelamento(global);
+    const setorFixoMontagem = normalizarSetorFixo(optsMontagem && optsMontagem.setorFixo);
+    const paginaAtivaMontagem = (optsMontagem && optsMontagem.paginaAtiva)
+      || (setorFixoMontagem === 'BAR' ? 'bar-kds' : 'cozinha-kds');
+    function paginaKdsAtiva(pagina) {
+      return pagina === 'cozinha-kds' || pagina === 'bar-kds';
+    }
     let control;
+    let desligarReconexao = null;
+    let desligarSwMsg = null;
     control = criarControlador({
       empresaId: contexto && contexto.lerEmpresaId ? contexto.lerEmpresaId() : null,
       empresaRotulo: empresa
         ? (empresa.nome_fantasia || empresa.razao_social || (`Empresa #${empresa.id}`))
         : '',
+      setorFixo: setorFixoMontagem,
+      paginaAtiva: paginaAtivaMontagem,
       fetchJson: (method, path, corpo) => requisitar(global, method, path, corpo),
+      pushApi: global.CozinhaKdsPush || null,
       agendar: (fn, ms) => global.setTimeout(fn, ms),
       cancelar: (id) => global.clearTimeout(id),
       agendarIntervalo: typeof global.setInterval === 'function'
@@ -2309,16 +2505,26 @@
           return null;
         }
       },
+      lerSetorJwt: () => {
+        try {
+          return lerSetorKdsDoToken(global.localStorage && global.localStorage.getItem('token'));
+        } catch (_e) {
+          return null;
+        }
+      },
       aoAtualizarSessao: (data) => persistirSessao(global, data),
       aoMudar: () => {
         // Não redesenha se o ERP já navegou para outra página (ex.: Pedidos).
-        if (global.CDS_ERP_ACTIVE_PAGE && global.CDS_ERP_ACTIVE_PAGE !== 'cozinha-kds') return;
+        const paginaEsperada = (control && control.estado && control.estado.paginaAtiva)
+          || paginaAtivaMontagem;
+        if (global.CDS_ERP_ACTIVE_PAGE && global.CDS_ERP_ACTIVE_PAGE !== paginaEsperada) return;
         if (control && control.estado && control.estado.ativo === false) return;
         desenhar(global, control, global.document && global.document.getElementById('page-content'));
       }
     });
 
     const originalIniciar = control.iniciar;
+    const originalParar = control.parar;
     control.iniciar = async function iniciarNaTela(host, opts) {
       if (contexto && contexto.temEmpresaSelecionada && !contexto.temEmpresaSelecionada()) {
         if (host) {
@@ -2328,7 +2534,45 @@
       }
       await originalIniciar(opts);
       if (control.estado.ativo) desenhar(global, control, host);
+      if (global.CozinhaKdsPush) {
+        if (desligarReconexao) desligarReconexao();
+        desligarReconexao = global.CozinhaKdsPush.ligarReconexao(() => {
+          if (!control.estado.ativo || control.estado.modo !== 'painel') return;
+          control.atualizar({ forcar: true, silencioso: true });
+        });
+        if (desligarSwMsg) desligarSwMsg();
+        desligarSwMsg = global.CozinhaKdsPush.ligarMensagensSw((msg) => {
+          if (!msg || !control.estado.ativo) return;
+          if (msg.tipo === 'KDS_PUSH_RECEBIDO' || msg.tipo === 'KDS_ABRIR_PAINEL') {
+            if (msg.tag && typeof global.CozinhaKdsPush.marcarTag === 'function') {
+              global.CozinhaKdsPush.marcarTag(msg.tag);
+            }
+            if (typeof global.CozinhaKdsPush.tocarAlerta === 'function') {
+              global.CozinhaKdsPush.tocarAlerta();
+            }
+            if (control.estado.modo === 'painel') {
+              control.atualizar({ forcar: true, silencioso: true });
+            }
+            const paginaPainel = (control.estado && control.estado.paginaAtiva) || paginaAtivaMontagem;
+            if (msg.tipo === 'KDS_ABRIR_PAINEL' && typeof global.loadPage === 'function'
+              && global.CDS_ERP_ACTIVE_PAGE !== paginaPainel) {
+              global.loadPage(paginaPainel);
+            }
+          }
+        });
+      }
       return control.estado;
+    };
+    control.parar = function pararNaTela() {
+      if (desligarReconexao) {
+        desligarReconexao();
+        desligarReconexao = null;
+      }
+      if (desligarSwMsg) {
+        desligarSwMsg();
+        desligarSwMsg = null;
+      }
+      return originalParar.call(control);
     };
     return control;
   }
@@ -2341,7 +2585,15 @@
     if (selecao) {
       selecao.querySelectorAll('input[name="kds-unidade"]').forEach((input) => {
         input.addEventListener('change', () => {
-          control.definirUnidadeSelecionada(input.value);
+          control.definirUnidadeSelecionada(
+            input.value,
+            input.getAttribute('data-setor-sugerido')
+          );
+        });
+      });
+      selecao.querySelectorAll('input[name="kds-setor"]').forEach((input) => {
+        input.addEventListener('change', () => {
+          control.definirSetorSelecionado(input.value);
         });
       });
       const conf = selecao.querySelector('[data-acao="confirmar-unidade"]');
@@ -2465,6 +2717,9 @@
     distribuirPorEstado,
     contadores,
     lerUnidadeCozinhaDoToken,
+    lerSetorKdsDoToken,
+    normalizarSetorFixo,
+    sufixoQuerySetorKds,
     exigirUnidadeNoJwt,
     interpretarRetornoEstabelecerSessao,
     abrirTurnoENavegarParaGestao,

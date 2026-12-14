@@ -1,6 +1,12 @@
 (function (global) {
   'use strict';
 
+  function temPermissaoGerencial(permissao) {
+    return typeof global.temPermissaoIndividual === 'function'
+      ? global.temPermissaoIndividual(permissao)
+      : false;
+  }
+
   const ABAS = [
     ['visao-geral', 'Visão geral'],
     ['pedidos', 'Pedidos'],
@@ -408,7 +414,9 @@
             <div class="d-flex gap-2 flex-wrap">
               <button type="button" class="btn btn-outline-secondary" data-acao="kds"><i class="fas fa-arrow-left me-1"></i> Voltar ao KDS</button>
               <button type="button" class="btn btn-outline-primary" data-acao="atualizar" ${state.carregando ? 'disabled' : ''}><i class="fas fa-sync-alt me-1"></i> Atualizar</button>
-              ${data.estado === 'ABERTA' ? '<button type="button" class="btn btn-danger" data-acao="fechar">Fechar turno</button>' : ''}
+              ${data.estado === 'ABERTA' && temPermissaoGerencial('cozinha_gerenciar_turno')
+                ? '<button type="button" class="btn btn-danger" data-acao="fechar">Fechar turno</button>'
+                : ''}
             </div>
           </header>
           ${state.erro ? `<div class="alert alert-danger" role="alert">${escapar(state.erro)}</div>` : ''}
@@ -485,6 +493,11 @@
     }
 
     async function fecharTurno() {
+      if (!temPermissaoGerencial('cozinha_gerenciar_turno')) {
+        state.erro = 'Sem permissão para fechar o turno da Cozinha.';
+        render();
+        return;
+      }
       if (!global.confirm('Deseja tentar o fechamento normal deste turno?')) return;
       state.erro = '';
       try {

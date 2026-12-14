@@ -176,7 +176,9 @@ function dbGet(db, sql, params = []) {
 }
 
 async function verificarBackupPreMigracao(arquivo) {
-  const sqlite3 = require('sqlite3').verbose();
+  const sqlite3Bruto = require('sqlite3');
+  require('../lib/sqliteOfficialGuard').instalarBlindagemErroNativoSqlite3(sqlite3Bruto);
+  const sqlite3 = sqlite3Bruto.verbose();
   const backupDb = await new Promise((resolve, reject) => {
     let conexao;
     conexao = new sqlite3.Database(arquivo, sqlite3.OPEN_READONLY, err => {
@@ -1736,6 +1738,7 @@ async function criarTabelasCozinha(db) {
         CHECK (estado_preparacao IN ('AGUARDANDO', 'EM_PREPARACAO', 'PRONTO', 'CANCELADO')),
       produto_id INTEGER,
       produto_nome_snapshot TEXT,
+      setor_destino TEXT,
       observacoes_snapshot TEXT,
       motivo_complemento TEXT,
       operador_complemento_id INTEGER,
@@ -2215,6 +2218,12 @@ async function criarTabelasCozinha(db) {
     }
   }
 
+  await garantirColunasAditivasCozinha(db);
+  await garantirIndiceEstacoesCodigoPorUnidade(db);
+}
+
+/** ALTER idempotente — deve rodar em todo boot, mesmo com schema_version já atual. */
+async function garantirColunasAditivasCozinha(db) {
   const adicionarColunaSeAusente = async (tabela, coluna, definicao) => {
     const existente = await dbGet(db,
       "SELECT 1 AS existe FROM sqlite_master WHERE type='table' AND name=?",
@@ -2229,11 +2238,10 @@ async function criarTabelasCozinha(db) {
   await adicionarColunaSeAusente('cozinha_rodadas', 'pronta_em', 'TEXT');
   await adicionarColunaSeAusente('cozinha_itens', 'preparo_iniciado_em', 'TEXT');
   await adicionarColunaSeAusente('cozinha_itens', 'pronto_em', 'TEXT');
+  await adicionarColunaSeAusente('cozinha_itens', 'setor_destino', 'TEXT');
   await adicionarColunaSeAusente('cozinha_turnos', 'meta_preparo_minutos_snapshot', 'INTEGER');
   await adicionarColunaSeAusente('cozinha_turnos', 'meta_espera_minutos_snapshot', 'INTEGER');
   await adicionarColunaSeAusente('cozinha_turnos', 'configuracoes_snapshot_json', 'TEXT');
-
-  await garantirIndiceEstacoesCodigoPorUnidade(db);
 }
 
 /**
@@ -2372,6 +2380,9 @@ async function garantirSchemaCozinhaSemConcorrencia(db, opts = {}) {
       }
     }
 
+    // Colunas aditivas: rodam mesmo com schema já na versão vigente (ex.: setor_destino BAR-02).
+    await garantirColunasAditivasCozinha(db);
+
     // v9 — relatório imutável do fechamento e snapshot integral da configuração do turno.
     if (versaoAtual < COZINHA_SCHEMA_VERSION && !detalheMigracaoV8V9) {
       await gravarVersaoSchema(db, COZINHA_SCHEMA_VERSION);
@@ -2419,6 +2430,7 @@ module.exports = {
   TABELAS_COZINHA_FK_CHECK,
   IDEMPOTENCIA_COLUNAS,
   garantirSchemaCozinha,
+  garantirColunasAditivasCozinha,
   garantirConfigNotificacaoCozinha,
   garantirIndiceEstacoesCodigoPorUnidade,
   migrarCozinhaV3paraV4,

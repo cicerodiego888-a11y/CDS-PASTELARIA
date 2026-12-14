@@ -2,7 +2,7 @@
 
 const http = require('http');
 const https = require('https');
-const { htmlComanda } = require('./backend/services/cozinha/CozinhaComandaRenderer');
+const { htmlComanda, htmlComandas } = require('./backend/services/cozinha/CozinhaComandaRenderer');
 
 function requisitar(baseUrl, caminho, sessao, method = 'GET', body) {
   const url = new URL(caminho, `${baseUrl}/`);
@@ -63,14 +63,40 @@ function criarImpressaoComanda({ requisitarBackend, imprimir }) {
       try {
         const configuracao = await requisitarBackend('/api/configuracoes/impressora_cupom', sessao);
         if (!configuracao.caminho) throw new Error('Impressora de cupom não configurada.');
-        await imprimir(htmlComanda(tentativa.snapshot), configuracao.caminho);
-        estado = 'ACEITA_PELO_SPOOLER';
+        const larguraMm = Number(configuracao.largura_papel_mm) === 58 ? 58 : 80;
+        const documentos = htmlComandas(tentativa.snapshot, { largura_mm: larguraMm });
+        if (!documentos.length) {
+          throw new Error('Nenhum produto possui destino COZINHA/BAR.');
+        }
+        // Pedido misto: tenta imprimir TODAS as comandas (COZINHA e BAR) antes de falhar.
+        const falhas = [];
+        for (const documento of documentos) {
+          try {
+            await imprimir(documento.html, configuracao.caminho);
+          } catch (errDoc) {
+            if (errDoc && errDoc.codigo === 'RESULTADO_INCERTO') throw errDoc;
+            falhas.push(`${documento.setor}: ${errDoc && errDoc.message ? errDoc.message : 'falha'}`);
+          }
+        }
+        if (falhas.length === documentos.length) {
+          throw new Error(`Falha ao imprimir comandas (${falhas.join(' | ')}).`);
+        }
+        if (falhas.length) {
+          estado = 'FALHA';
+          detalhe = `Impressão incompleta (${falhas.join(' | ')}). Reimprima o setor faltante.`;
+        } else {
+          estado = 'ACEITA_PELO_SPOOLER';
+        }
       } catch (err) {
         if (err.codigo === 'RESULTADO_INCERTO') {
           throw new Error('Resultado da impressão desconhecido; verifique a impressora antes de repetir.');
         }
-        estado = 'FALHA';
-        detalhe = err.message || 'Falha ao encaminhar impressão.';
+        if (!estado) {
+          estado = 'FALHA';
+          detalhe = err.message || 'Falha ao encaminhar impressão.';
+        } else if (!detalhe) {
+          detalhe = err.message || 'Falha ao encaminhar impressão.';
+        }
       }
       try {
         await requisitarBackend(base, sessao, 'POST', { estado, detalhe });

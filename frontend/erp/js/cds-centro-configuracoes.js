@@ -188,6 +188,22 @@
     const compraFacilOn = config.modulo_compra_facil === true || rec.compraFacil === true;
     const marketplaceOn = config.modulo_marketplace === true || rec.marketplace === true;
     const crmOn = config.modulo_crm === true || rec.crm === true;
+    const catalogoLicenciavel = Array.isArray(config.modulos_catalogo)
+      ? config.modulos_catalogo
+      : [];
+    const idsJaRepresentados = new Set([
+      'modulo_pdv',
+      'modulo_historico_vendas',
+      'modulo_pedidos',
+      'habilitar_faturamento',
+      'habilitar_expedicao',
+      'habilitar_vendas_entrega',
+      'modulo_nfe',
+      'modulo_nfce',
+      'modulo_compra_facil',
+      'modulo_marketplace',
+      'modulo_crm'
+    ]);
     const licDias = Number(config.licenca_dias_aviso || 3);
     const licPix = config.licenca_chave_pix || '';
     const licWa = config.licenca_whatsapp_url || '';
@@ -745,18 +761,25 @@
           <p class="cds-cfg-hint mb-3">Desmarque para ocultar o módulo em todo o sistema (403 MODULO_NAO_LICENCIADO nas APIs).</p>
           <p class="cds-cfg-hint mb-3"><strong>Expedição</strong> é módulo comercial (Pedido → Venda). Não depende de Fiscal, NF-e ou NFC-e.</p>
           <div class="row g-2">
-            <div class="col-md-6"><div class="form-check"><input class="form-check-input" type="checkbox" id="cfgModuloPdv" ${pdvOn ? 'checked' : ''}><label class="form-check-label" for="cfgModuloPdv">PDV</label></div></div>
-            <div class="col-md-6"><div class="form-check"><input class="form-check-input" type="checkbox" id="cfgModuloHistoricoVendas" ${historicoOn ? 'checked' : ''}><label class="form-check-label" for="cfgModuloHistoricoVendas">Histórico de Vendas</label></div></div>
-            <div class="col-md-6"><div class="form-check"><input class="form-check-input" type="checkbox" id="cfgModuloPedidos" ${pedidosOn ? 'checked' : ''}><label class="form-check-label" for="cfgModuloPedidos">Pedidos</label></div></div>
-            <div class="col-md-6"><div class="form-check"><input class="form-check-input" type="checkbox" id="cfgHabilitarFaturamento" ${faturamentoOn ? 'checked' : ''}><label class="form-check-label" for="cfgHabilitarFaturamento">Expedição</label></div></div>
-            <div class="col-md-6"><div class="form-check"><input class="form-check-input" type="checkbox" id="cfgHabilitarVendasEntrega" ${vendasEntregaOn ? 'checked' : ''}><label class="form-check-label" for="cfgHabilitarVendasEntrega">Entregas</label></div></div>
-            ${fiscalUi ? `
-            <div class="col-md-6"><div class="form-check"><input class="form-check-input" type="checkbox" id="cfgModuloNfe" ${nfeOn ? 'checked' : ''}><label class="form-check-label" for="cfgModuloNfe">NF-e</label></div></div>
-            <div class="col-md-6"><div class="form-check"><input class="form-check-input" type="checkbox" id="cfgModuloNfce" ${nfceOn ? 'checked' : ''}><label class="form-check-label" for="cfgModuloNfce">NFC-e</label></div></div>
-            ` : ''}
-            <div class="col-md-6"><div class="form-check"><input class="form-check-input" type="checkbox" id="cfgModuloCompraFacil" ${compraFacilOn ? 'checked' : ''}><label class="form-check-label" for="cfgModuloCompraFacil">Compra Fácil</label></div></div>
-            <div class="col-md-6"><div class="form-check"><input class="form-check-input" type="checkbox" id="cfgModuloMarketplace" ${marketplaceOn ? 'checked' : ''}><label class="form-check-label" for="cfgModuloMarketplace">Marketplace</label></div></div>
-            <div class="col-md-6"><div class="form-check"><input class="form-check-input" type="checkbox" id="cfgModuloCrm" ${crmOn ? 'checked' : ''}><label class="form-check-label" for="cfgModuloCrm">CRM</label></div></div>
+            <div class="col-md-6"><div class="form-check"><input class="form-check-input" type="checkbox" id="cfgModuloPdv" data-modulo-chave="modulo_pdv" ${pdvOn ? 'checked' : ''}><label class="form-check-label" for="cfgModuloPdv">PDV</label></div></div>
+            <div class="col-md-6"><div class="form-check"><input class="form-check-input" type="checkbox" id="cfgModuloHistoricoVendas" data-modulo-chave="modulo_historico_vendas" ${historicoOn ? 'checked' : ''}><label class="form-check-label" for="cfgModuloHistoricoVendas">Histórico de Vendas</label></div></div>
+            <div class="col-md-6"><div class="form-check"><input class="form-check-input" type="checkbox" id="cfgModuloPedidos" data-modulo-chave="modulo_pedidos" ${pedidosOn ? 'checked' : ''}><label class="form-check-label" for="cfgModuloPedidos">Pedidos</label></div></div>
+            <div class="col-md-6"><div class="form-check"><input class="form-check-input" type="checkbox" id="cfgHabilitarFaturamento" data-modulo-chave="habilitar_expedicao" ${faturamentoOn ? 'checked' : ''}><label class="form-check-label" for="cfgHabilitarFaturamento">Expedição</label></div></div>
+            <div class="col-md-6"><div class="form-check"><input class="form-check-input" type="checkbox" id="cfgHabilitarVendasEntrega" data-modulo-chave="habilitar_vendas_entrega" ${vendasEntregaOn ? 'checked' : ''}><label class="form-check-label" for="cfgHabilitarVendasEntrega">Entregas</label></div></div>
+            <div class="col-md-6"><div class="form-check"><input class="form-check-input" type="checkbox" id="cfgModuloNfe" data-modulo-chave="modulo_nfe" ${nfeOn ? 'checked' : ''}><label class="form-check-label" for="cfgModuloNfe">NF-e</label></div></div>
+            <div class="col-md-6"><div class="form-check"><input class="form-check-input" type="checkbox" id="cfgModuloNfce" data-modulo-chave="modulo_nfce" ${nfceOn ? 'checked' : ''}><label class="form-check-label" for="cfgModuloNfce">NFC-e</label></div></div>
+            <div class="col-md-6"><div class="form-check"><input class="form-check-input" type="checkbox" id="cfgModuloCompraFacil" data-modulo-chave="modulo_compra_facil" ${compraFacilOn ? 'checked' : ''}><label class="form-check-label" for="cfgModuloCompraFacil">Compra Fácil</label></div></div>
+            <div class="col-md-6"><div class="form-check"><input class="form-check-input" type="checkbox" id="cfgModuloMarketplace" data-modulo-chave="modulo_marketplace" ${marketplaceOn ? 'checked' : ''}><label class="form-check-label" for="cfgModuloMarketplace">Marketplace</label></div></div>
+            <div class="col-md-6"><div class="form-check"><input class="form-check-input" type="checkbox" id="cfgModuloCrm" data-modulo-chave="modulo_crm" ${crmOn ? 'checked' : ''}><label class="form-check-label" for="cfgModuloCrm">CRM</label></div></div>
+            ${catalogoLicenciavel.map((item) => {
+              const jaExistente = idsJaRepresentados.has(item.chave)
+                || item.chave === 'modulo_historico_vendas';
+              if (jaExistente) return '';
+              const ativo = config[item.chave] !== false
+                && (!rec[item.recurso] || rec[item.recurso] !== false);
+              const id = `cfg${item.chave.replace(/(^|_)([a-z])/g, (_, _sep, letra) => letra.toUpperCase())}`;
+              return `<div class="col-md-6"><div class="form-check" data-modulo-catalogo="${escapeHtml(item.recurso)}"><input class="form-check-input" type="checkbox" id="${id}" data-modulo-chave="${escapeHtml(item.chave)}" ${ativo ? 'checked' : ''}><label class="form-check-label" for="${id}">${escapeHtml(item.label)}</label></div></div>`;
+            }).join('')}
           </div>
           <div class="mt-3 ${vendasEntregaOn ? '' : 'opacity-50'}" id="cfgEntregaImpressaoBox">
             <div class="fw-semibold mb-2">Opções de Entrega</div>
@@ -1868,11 +1891,65 @@
       }
     });
 
-    // Ao desligar PDV, sugere desligar Histórico de Vendas (ainda editável).
-    document.getElementById('cfgModuloPdv')?.addEventListener('change', (ev) => {
-      const hist = document.getElementById('cfgModuloHistoricoVendas');
-      if (!hist) return;
-      if (!ev.target.checked) hist.checked = false;
+    document.querySelectorAll('[data-modulo-chave]').forEach((checkbox) => {
+      checkbox.addEventListener('change', async (ev) => {
+        const input = ev.currentTarget;
+        const chave = input.getAttribute('data-modulo-chave');
+        const ativo = input.checked === true;
+        input.checked = !ativo;
+        const token = localStorage.getItem('token');
+        const headers = {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        };
+        try {
+          const planoResp = await fetch(`${global.API_URL}/configuracoes-avancadas/modulos/plano`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ chave, ativo })
+          });
+          const plano = await planoResp.json();
+          if (!planoResp.ok) throw new Error(plano.error || 'Não foi possível calcular as dependências.');
+          const jaAtivas = Array.isArray(plano.dependencias_ja_habilitadas)
+            ? plano.dependencias_ja_habilitadas.join(', ') : '';
+          const aHabilitar = Array.isArray(plano.dependencias_a_habilitar)
+            ? plano.dependencias_a_habilitar.join(', ') : '';
+          const afetados = Array.isArray(plano.modulo_e_dependentes_afetados)
+            ? plano.modulo_e_dependentes_afetados.join(', ') : '';
+          const prerequisitosFiscais = Array.isArray(plano.prerequisitos_fiscais)
+            ? plano.prerequisitos_fiscais.join(', ') : '';
+          let mensagem = ativo
+            ? `Habilitar ${plano.modulo_solicitado.label}?`
+            : `Desabilitar ${plano.modulo_solicitado.label}?`;
+          if (ativo && jaAtivas) mensagem += `\nJá habilitadas: ${jaAtivas}.`;
+          if (ativo && aHabilitar) mensagem += `\nTambém serão habilitadas: ${aHabilitar}.`;
+          if (ativo && prerequisitosFiscais) {
+            mensagem += `\nPré-requisitos fiscais já disponíveis: ${prerequisitosFiscais}.`;
+          }
+          if (!ativo && afetados) mensagem += `\nMódulos dependentes afetados: ${afetados}.`;
+          if (!global.confirm || !global.confirm(mensagem)) return;
+          const aplicarResp = await fetch(`${global.API_URL}/configuracoes-avancadas/modulos/aplicar`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ chave, ativo, confirmado: true })
+          });
+          const resultado = await aplicarResp.json();
+          if (!aplicarResp.ok) throw new Error(resultado.error || 'Não foi possível aplicar a alteração.');
+          if (typeof global.loadConfiguracoesAvancadas === 'function') {
+            global.loadConfiguracoesAvancadas();
+          } else {
+            input.checked = ativo;
+          }
+          if (typeof global.showNotification === 'function') {
+            global.showNotification(resultado.message || 'Licenciamento atualizado.', 'success');
+          }
+        } catch (error) {
+          input.checked = !ativo;
+          if (typeof global.showNotification === 'function') {
+            global.showNotification(error.message || 'Falha ao alterar módulo.', 'danger');
+          }
+        }
+      });
     });
 
     document.getElementById('btnCdsCfgCancelar')?.addEventListener('click', () => {

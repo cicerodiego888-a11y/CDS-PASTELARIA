@@ -2,6 +2,15 @@ const os = require('os');
 const crypto = require('crypto');
 const db = require('../database');
 const { CHAVE_MESTRE } = require('../config/licenca');
+const { criarCacheLicenca } = require('./LicencaRuntimeCacheService');
+
+const cacheRuntimeLicenca = criarCacheLicenca({ ttlMs: 45 * 1000 });
+const INTERVALO_REGISTRO_EXECUCAO_MS = 60 * 1000;
+let ultimoRegistroExecucaoMs = 0;
+let ultimaAtualizacaoVerificacaoMs = 0;
+let execucoesRegistradas = 0;
+let execucoesAgrupadas = 0;
+let promessaRecuperacaoExecucao = null;
 
 function formatarDataIso(data = new Date()) {
   return new Date(data).toISOString();
@@ -241,27 +250,94 @@ function registrarHistorico(acao, observacao = '') {
   gravarLog(acao, observacao);
 }
 
-function registrarExecucao() {
+function registrarExecucao(opcoes = {}) {
+  const agoraMs = Date.now();
+  const forcar = opcoes && opcoes.force === true;
+  if (!forcar && agoraMs - ultimoRegistroExecucaoMs < INTERVALO_REGISTRO_EXECUCAO_MS) {
+    execucoesAgrupadas += 1;
+    return Promise.resolve(false);
+  }
+  ultimoRegistroExecucaoMs = agoraMs;
   const agoraIso = formatarDataIso();
   const sql = `INSERT INTO licenca_execucao (data_execucao) VALUES (?)`;
-  db.run(sql, [agoraIso], (err) => {
-    if (err) {
-      console.error('Erro ao registrar execução de licença:', err.message);
-    }
+  return new Promise((resolve) => {
+    db.run(sql, [agoraIso], (err) => {
+      if (err) {
+        ultimoRegistroExecucaoMs = 0;
+        console.error('Erro ao registrar execução de licença:', err.message);
+        resolve({ ok: false, erro: err.message });
+      } else {
+        execucoesRegistradas += 1;
+        resolve({ ok: true, data_execucao: agoraIso });
+      }
+    });
   });
 }
 
+function recuperarRegistroExecucaoPendente() {
+  if (promessaRecuperacaoExecucao) return promessaRecuperacaoExecucao;
+
+  promessaRecuperacaoExecucao = new Promise((resolve) => {
+    db.get(
+      'SELECT ultima_execucao FROM licenca ORDER BY id ASC LIMIT 1',
+      [],
+      (licencaErr, licenca) => {
+        if (licencaErr) {
+          console.error('Erro ao recuperar pendência de execução de licença:', licencaErr.message);
+          return resolve({ ok: false, recuperado: false, erro: licencaErr.message });
+        }
+        const marca = licenca && licenca.ultima_execucao ? String(licenca.ultima_execucao) : '';
+        if (!marca) return resolve({ ok: true, recuperado: false });
+
+        db.get(
+          'SELECT id FROM licenca_execucao WHERE data_execucao = ? LIMIT 1',
+          [marca],
+          (buscaErr, existente) => {
+            if (buscaErr) {
+              console.error('Erro ao verificar execução recuperável de licença:', buscaErr.message);
+              return resolve({ ok: false, recuperado: false, erro: buscaErr.message });
+            }
+            if (existente) return resolve({ ok: true, recuperado: false, jaPersistido: true });
+
+            db.run(
+              'INSERT INTO licenca_execucao (data_execucao) VALUES (?)',
+              [marca],
+              (insertErr) => {
+                if (insertErr) {
+                  console.error('Erro ao recuperar execução pendente de licença:', insertErr.message);
+                  return resolve({ ok: false, recuperado: false, erro: insertErr.message });
+                }
+                execucoesRegistradas += 1;
+                return resolve({ ok: true, recuperado: true, data_execucao: marca });
+              }
+            );
+          }
+        );
+      }
+    );
+  });
+  promessaRecuperacaoExecucao = promessaRecuperacaoExecucao.finally(() => {
+    promessaRecuperacaoExecucao = null;
+  });
+  return promessaRecuperacaoExecucao;
+}
+
 function atualizarUltimaVerificacao(id) {
+  const agoraMs = Date.now();
+  if (agoraMs - ultimaAtualizacaoVerificacaoMs < INTERVALO_REGISTRO_EXECUCAO_MS) return false;
+  ultimaAtualizacaoVerificacaoMs = agoraMs;
   const agoraIso = formatarDataIso();
   db.run(
     `UPDATE licenca SET ultima_verificacao = ?, updated_at = ? WHERE id = ?`,
     [agoraIso, agoraIso, id],
     (err) => {
       if (err) {
+        ultimaAtualizacaoVerificacaoMs = 0;
         console.error('Erro ao atualizar última verificação da licença:', err.message);
       }
     }
   );
+  return true;
 }
 
 async function carregarLicenca() {
@@ -269,11 +345,9 @@ async function carregarLicenca() {
 }
 
 async function obterLicenca() {
-  return new Promise((resolve, reject) => {
+  return cacheRuntimeLicenca.obter(() => new Promise((resolve, reject) => {
     db.get('SELECT * FROM licenca ORDER BY id ASC LIMIT 1', [], async (err, licenca) => {
-      if (err) {
-        return reject(err);
-      }
+      if (err) return reject(err);
 
       if (!licenca) {
         try {
@@ -291,41 +365,38 @@ async function obterLicenca() {
         }
       }
 
-      const agoraIso = formatarDataIso();
       const diasRestantes = calcularDiasRestantes(licenca.data_expiracao);
       const dataAlterada = verificarDataAlterada(licenca.ultima_execucao);
-      const novoStatus = getStatusFromLicense(licenca);
-
-          // Se não há código de licença, garantir que as datas e dias apareçam como vazios/zero
-          if (!licenca.codigo_licenca) {
-            licenca.data_ativacao = null;
-            licenca.data_expiracao = null;
-            licenca.diasRestantes = 0;
-            licenca.status = 'pendente';
-          } else if (dataAlterada) {
-            licenca.status = 'data_alterada';
-          } else {
-            licenca.status = novoStatus;
-          }
-
-      if (!dataAlterada) {
-        db.run(
-          `UPDATE licenca SET status = ?, ultima_execucao = ?, updated_at = ? WHERE id = ?`,
-          [licenca.status, agoraIso, agoraIso, licenca.id],
-          (updateErr) => {
-            if (updateErr) {
-              console.error('Erro ao atualizar última execução da licença:', updateErr.message);
-            }
-            licenca.diasRestantes = diasRestantes;
-            resolve(licenca);
-          }
-        );
-      } else {
+      if (!licenca.codigo_licenca) {
+        licenca.data_ativacao = null;
+        licenca.data_expiracao = null;
+        licenca.diasRestantes = 0;
+        licenca.status = 'pendente';
+      } else if (dataAlterada) {
+        licenca.status = 'data_alterada';
         licenca.diasRestantes = diasRestantes;
-        resolve(licenca);
+      } else {
+        licenca.status = getStatusFromLicense(licenca);
+        licenca.diasRestantes = diasRestantes;
       }
+      const agoraIso = formatarDataIso();
+      db.run(
+        'UPDATE licenca SET ultima_execucao = ?, ultima_verificacao = ?, status = ?, updated_at = ? WHERE id = ?',
+        [agoraIso, agoraIso, licenca.status, agoraIso, licenca.id],
+        (updateErr) => {
+          if (updateErr) {
+            console.error('Erro ao persistir marca de execução da licença:', updateErr.message);
+            return reject(updateErr);
+          }
+          licenca.ultima_execucao = agoraIso;
+          licenca.ultima_verificacao = agoraIso;
+          cacheRuntimeLicenca.definir(licenca);
+          void recuperarRegistroExecucaoPendente();
+          resolve(licenca);
+        }
+      );
     });
-  });
+  }));
 }
 
 async function salvarLicenca(licenca) {
@@ -366,6 +437,7 @@ async function salvarLicenca(licenca) {
           if (selectErr) {
             return reject(selectErr);
           }
+          cacheRuntimeLicenca.definir(row);
           resolve(row);
         });
       }
@@ -406,6 +478,7 @@ async function atualizarLicenca(codigoLicenca) {
         }
 
         registrarHistorico('Licença ativada', `Licença ativada/renovada. Novo vencimento: ${expiracaoIso}`);
+        cacheRuntimeLicenca.invalidar();
         const atualizado = await obterLicenca();
         resolve(atualizado);
       }
@@ -449,6 +522,22 @@ async function inicializarLicenca() {
   }
 }
 
+function invalidarCacheLicenca() {
+  cacheRuntimeLicenca.invalidar();
+}
+
+function obterMetricasCacheLicenca() {
+  return cacheRuntimeLicenca.metricas();
+}
+
+function obterMetricasExecucaoLicenca() {
+  return {
+    intervaloMs: INTERVALO_REGISTRO_EXECUCAO_MS,
+    registrosEfetivos: execucoesRegistradas,
+    verificacoesAgrupadas: execucoesAgrupadas
+  };
+}
+
 module.exports = {
   gerarCodigoInstalacao,
   carregarLicenca,
@@ -470,5 +559,10 @@ module.exports = {
   gravarLog,
   registrarExecucao,
   atualizarUltimaVerificacao,
-  inicializarLicenca
+  inicializarLicenca,
+  invalidarCacheLicenca,
+  obterMetricasCacheLicenca,
+  obterMetricasExecucaoLicenca,
+  recuperarRegistroExecucaoPendente,
+  INTERVALO_REGISTRO_EXECUCAO_MS
 };

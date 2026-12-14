@@ -447,7 +447,7 @@ function carregarDashboardComFiltro() {
     const inicio = document.getElementById('dashboardDataInicio')?.value || dataDiasAtrasDashboard(7);
     const fim = document.getElementById('dashboardDataFim')?.value || dataHojeDashboard();
 
-    carregarDashboard(inicio, fim);
+    return carregarDashboard(inicio, fim);
 }
 
 function modoDashboardFiscalAtivo() {
@@ -596,6 +596,56 @@ async function carregarVencimentosDashboard(apiUrl) {
     }
 }
 
+const DASHBOARD_COZINHA_TEMPOS_MS = 15000;
+
+function pararPollingCozinhaTemposDashboard() {
+    if (window._dashboardCozinhaTemposTimer != null) {
+        clearInterval(window._dashboardCozinhaTemposTimer);
+        window._dashboardCozinhaTemposTimer = null;
+    }
+}
+
+async function atualizarCozinhaTemposDashboard(apiUrlBase) {
+    const root = document.getElementById('page-content');
+    if (!root || !document.getElementById('ccCozinhaMetricas')) return;
+    if (root.dataset.dashboardLoading === '1') return;
+
+    const apiUrl = apiUrlBase || ((typeof API_URL === 'string' && API_URL.trim() !== '')
+        ? API_URL
+        : `${window.location.origin}/api`);
+
+    try {
+        const response = await fetch(`${apiUrl}/dashboard/cozinha-tempos`, {
+            headers: headersDashboard()
+        });
+        let data = {};
+        try {
+            data = await response.json();
+        } catch (_e) {
+            data = {};
+        }
+        if (!response.ok) return;
+        if (typeof atualizarCommandCenterCozinhaTempos === 'function') {
+            atualizarCommandCenterCozinhaTempos(data);
+        }
+    } catch (error) {
+        console.error('Erro ao atualizar métricas da cozinha:', error);
+    }
+}
+
+function iniciarPollingCozinhaTemposDashboard() {
+    pararPollingCozinhaTemposDashboard();
+    const apiUrl = (typeof API_URL === 'string' && API_URL.trim() !== '')
+        ? API_URL
+        : `${window.location.origin}/api`;
+    // Refresh imediato + curto (schema cozinha pode subir depois do /resumo).
+    atualizarCozinhaTemposDashboard(apiUrl);
+    setTimeout(() => atualizarCozinhaTemposDashboard(apiUrl), 1500);
+    window._dashboardCozinhaTemposTimer = setInterval(() => {
+        atualizarCozinhaTemposDashboard(apiUrl);
+    }, DASHBOARD_COZINHA_TEMPOS_MS);
+}
+
 function initDashboard() {
     const filtro = document.getElementById('dashboardFiltroRapido');
 
@@ -622,10 +672,14 @@ function initDashboard() {
     document.addEventListener('cds-empresa-contexto-alterado', window._dashboardEmpresaContextoHandler);
 
     prepararFiltroDashboard();
-    carregarDashboardComFiltro();
+    carregarDashboardComFiltro().finally(() => {
+        iniciarPollingCozinhaTemposDashboard();
+    });
 }
 
 window.initDashboard = initDashboard;
 window.carregarDashboard = carregarDashboard;
 window.carregarDashboardComFiltro = carregarDashboardComFiltro;
 window.alternarModoDashboardFiscal = alternarModoDashboardFiscal;
+window.pararPollingCozinhaTemposDashboard = pararPollingCozinhaTemposDashboard;
+window.iniciarPollingCozinhaTemposDashboard = iniciarPollingCozinhaTemposDashboard;

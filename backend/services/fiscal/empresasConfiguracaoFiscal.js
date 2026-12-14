@@ -11,6 +11,7 @@ const {
   enriquecerBlocoUrlsExibicao,
   sanitizarPatchCsc
 } = require('./FiscalConfigUrlsResolver');
+const { normalizarUfSigla } = require('./utils');
 
 const DDL_EMPRESAS_CONFIGURACAO_FISCAL = `
   CREATE TABLE IF NOT EXISTS empresas_configuracao_fiscal (
@@ -405,11 +406,21 @@ function montarConfigEmpresa({ empresa, row, validarUrls }) {
   } catch (err) {
     cscBloqueio = err && err.code ? err.code : 'CSC_NAO_CONFIGURADO_PARA_AMBIENTE';
   }
+  // UF do emitente: normaliza (trim + uppercase) e valida contra a lista
+  // oficial. Valor inválido bloqueia a configuração — nunca assume UF padrão.
+  const ufNormalizada = normalizarUfSigla(row.uf || 'CE');
+  if (!ufNormalizada) {
+    throw erroConfig(
+      'UF_INVALIDA',
+      `UF inválida na configuração fiscal da empresa ${empresa.id}: "${row.uf}".`,
+      { statusCode: 400 }
+    );
+  }
   return {
     fonte: 'EMPRESA',
     empresaId: Number(empresa.id),
     ambiente,
-    uf: row.uf || 'CE',
+    uf: ufNormalizada,
     codigoUf: String(row.codigo_uf || '23'),
     serie: Number(row.serie || 1),
     numeroAtual: Number(row.numero_atual || 1),

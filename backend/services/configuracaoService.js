@@ -20,6 +20,264 @@ const { normalizarEmpresaOperacionalId } = require('../core/modo-operacional/Pol
 const DEFAULT_PDV_MODELO_EMPRESA = 'MULTIPLAS';
 const PDV_MODELOS_EMPRESA = Object.freeze(['MULTIPLAS', 'UNICA']);
 
+const CATALOGO_MODULOS_LICENCIADOS = Object.freeze([
+  { chave: 'modulo_pdv', recurso: 'pdv', label: 'PDV', grupo: 'Comercial', depende: [] },
+  { chave: 'modulo_historico_vendas', recurso: 'historicoVendas', label: 'Histórico de Vendas', grupo: 'Comercial', depende: ['pdv'] },
+  { chave: 'modulo_pedidos', recurso: 'pedidos', label: 'Pedidos', grupo: 'Comercial', depende: ['expedicao'] },
+  { chave: 'habilitar_expedicao', recurso: 'expedicao', label: 'Expedição', grupo: 'Comercial', depende: [] },
+  { chave: 'habilitar_vendas_entrega', recurso: 'vendasEntrega', label: 'Entregas', grupo: 'Comercial', depende: ['expedicao'] },
+  { chave: 'modulo_nfe', recurso: 'nfe', label: 'NF-e', grupo: 'Fiscal', depende: ['fiscal'] },
+  { chave: 'modulo_nfce', recurso: 'nfce', label: 'NFC-e', grupo: 'Fiscal', depende: ['fiscal'] },
+  { chave: 'modulo_compra_facil', recurso: 'compraFacil', label: 'Compra Fácil', grupo: 'Suprimentos', depende: [] },
+  { chave: 'modulo_marketplace', recurso: 'marketplace', label: 'Marketplace', grupo: 'Comercial', depende: [] },
+  { chave: 'modulo_crm', recurso: 'crm', label: 'CRM', grupo: 'Cadastros', depende: [] },
+  { chave: 'modulo_dashboard', recurso: 'dashboard', label: 'Dashboard', grupo: 'Painel', depende: [] },
+  { chave: 'modulo_mis', recurso: 'mis', label: 'MIS', grupo: 'Painel', depende: [] },
+  { chave: 'modulo_monitoramento', recurso: 'monitoring', label: 'Central de Monitoramento', grupo: 'Painel', depende: ['fiscal'] },
+  { chave: 'modulo_produtos', recurso: 'produtos', label: 'Produtos', grupo: 'Suprimentos', depende: [] },
+  { chave: 'modulo_insumos', recurso: 'insumos', label: 'Insumos', grupo: 'Suprimentos', depende: ['produtos'] },
+  { chave: 'modulo_categorias', recurso: 'categorias', label: 'Categorias', grupo: 'Suprimentos', depende: ['produtos'] },
+  { chave: 'modulo_compras', recurso: 'compras', label: 'Compras', grupo: 'Suprimentos', depende: [] },
+  { chave: 'modulo_central_entradas', recurso: 'centralEntradas', label: 'Central de Entradas', grupo: 'Suprimentos', depende: ['fiscal'] },
+  { chave: 'modulo_contagem_estoque', recurso: 'contagemEstoque', label: 'Contagem Física', grupo: 'Estoque', depende: [] },
+  { chave: 'modulo_financeiro', recurso: 'financeiro', label: 'Financeiro', grupo: 'Financeiro', depende: [] },
+  { chave: 'modulo_contas_bancarias', recurso: 'contasBancarias', label: 'Contas Bancárias', grupo: 'Financeiro', depende: ['financeiro'] },
+  { chave: 'modulo_multi_caixa', recurso: 'multiCaixa', label: 'Gerenciar Caixas', grupo: 'Financeiro', depende: [] },
+  { chave: 'modulo_mesas', recurso: 'mesas', label: 'Controle de Mesas', grupo: 'Comercial', depende: ['pedidos'] },
+  { chave: 'modulo_cozinha_kds', recurso: 'cozinhaKds', label: 'Cozinha (KDS)', grupo: 'Comercial', depende: ['pedidos'] },
+  { chave: 'modulo_central_faturamento', recurso: 'centralFaturamento', label: 'Central de Faturamento', grupo: 'Comercial', depende: ['nfe', 'expedicao'] },
+  { chave: 'modulo_caixa', recurso: 'caixa', label: 'Fechamento de Caixa', grupo: 'Comercial', depende: [] },
+  { chave: 'modulo_clientes', recurso: 'clientes', label: 'Clientes', grupo: 'Cadastros', depende: [] },
+  { chave: 'modulo_fornecedores', recurso: 'fornecedores', label: 'Fornecedores', grupo: 'Cadastros', depende: [] },
+  { chave: 'modulo_central_contabil', recurso: 'centralContabil', label: 'Central Contábil', grupo: 'Fiscal', depende: ['fiscal'] },
+  { chave: 'modulo_usuarios', recurso: 'usuarios', label: 'Usuários', grupo: 'Sistema', depende: [] },
+  { chave: 'modulo_assinatura', recurso: 'licenca', label: 'Assinatura', grupo: 'Sistema', depende: [] },
+  { chave: 'modulo_auditoria', recurso: 'auditoria', label: 'Auditoria', grupo: 'Sistema', depende: [] },
+  { chave: 'modulo_observabilidade', recurso: 'observabilidade', label: 'Observabilidade', grupo: 'Sistema', depende: [] },
+  { chave: 'modulo_central_equipamentos', recurso: 'centralEquipamentos', label: 'Central de Equipamentos', grupo: 'Equipamentos', depende: [] },
+  { chave: 'modulo_laboratorio_equipamentos', recurso: 'laboratorioEquipamentos', label: 'Laboratório de Equipamentos', grupo: 'Equipamentos', depende: ['centralEquipamentos'] },
+  { chave: 'modulo_enviar_balanca', recurso: 'enviarProdutosBalanca', label: 'Enviar Produtos para Balança', grupo: 'Equipamentos', depende: ['centralEquipamentos', 'produtos'] },
+  { chave: 'modulo_central_diagnostico', recurso: 'centralDiagnostico', label: 'Saúde da Central', grupo: 'Fiscal', depende: ['fiscal'] },
+  { chave: 'modulo_dfe_auditoria', recurso: 'dfeAuditoria', label: 'Auditoria DF-e', grupo: 'Fiscal', depende: ['fiscal'] },
+  { chave: 'modulo_configuracoes_avancadas', recurso: 'configuracoesAvancadas', label: 'Centro de Configurações', grupo: 'Sistema', depende: [] },
+  { chave: 'modulo_mib_analytics', recurso: 'mibAnalytics', label: 'MIB Analytics', grupo: 'Inteligência', depende: [] },
+  { chave: 'modulo_enterprise_search', recurso: 'enterpriseSearch', label: 'Enterprise Search', grupo: 'Inteligência', depende: [] },
+  { chave: 'modulo_knowledge_center', recurso: 'knowledgeCenter', label: 'Knowledge Center', grupo: 'Inteligência', depende: [] },
+  { chave: 'modulo_cip_insights', recurso: 'cipInsights', label: 'CIP Insights', grupo: 'Inteligência', depende: [] },
+  { chave: 'modulo_cds_copiloto', recurso: 'cdsCopiloto', label: 'CDS Copiloto', grupo: 'Inteligência', depende: [] }
+]);
+
+function detectarCicloDependenciasCatalogo() {
+  const porRecurso = new Map(CATALOGO_MODULOS_LICENCIADOS.map((item) => [item.recurso, item]));
+  const visitados = new Set();
+  const pilha = new Set();
+  const caminho = [];
+
+  function visitar(recurso) {
+    if (pilha.has(recurso)) {
+      const inicio = caminho.indexOf(recurso);
+      return caminho.slice(inicio).concat(recurso);
+    }
+    if (visitados.has(recurso)) return null;
+    pilha.add(recurso);
+    caminho.push(recurso);
+    const item = porRecurso.get(recurso);
+    for (const dep of item?.depende || []) {
+      if (porRecurso.has(dep)) {
+        const ciclo = visitar(dep);
+        if (ciclo) return ciclo;
+      }
+    }
+    caminho.pop();
+    pilha.delete(recurso);
+    visitados.add(recurso);
+    return null;
+  }
+
+  for (const item of CATALOGO_MODULOS_LICENCIADOS) {
+    const ciclo = visitar(item.recurso);
+    if (ciclo) return ciclo;
+  }
+  return null;
+}
+
+function validarCatalogoDependencias() {
+  const ciclo = detectarCicloDependenciasCatalogo();
+  if (ciclo) {
+    const err = new Error(`Ciclo de dependências detectado: ${ciclo.join(' -> ')}`);
+    err.code = 'MODULOS_DEPENDENCIA_CICLO';
+    err.ciclo = ciclo;
+    throw err;
+  }
+}
+
+function obterModuloCatalogoPorChave(chave) {
+  return CATALOGO_MODULOS_LICENCIADOS.find((item) => item.chave === chave) || null;
+}
+
+function estadoModuloCatalogo(item, cfg) {
+  if (!item) return false;
+  return getRecursos(cfg).recursos[item.recurso] === true;
+}
+
+function fecharDependenciasRecursivas(recursoRaiz) {
+  const porRecurso = new Map(CATALOGO_MODULOS_LICENCIADOS.map((item) => [item.recurso, item]));
+  const resultado = new Set();
+  function visitar(recurso) {
+    if (resultado.has(recurso)) return;
+    resultado.add(recurso);
+    const item = porRecurso.get(recurso);
+    for (const dep of item?.depende || []) {
+      if (porRecurso.has(dep)) visitar(dep);
+    }
+  }
+  visitar(recursoRaiz);
+  return Array.from(resultado);
+}
+
+function fecharDependentesRecursivos(recursoRaiz) {
+  const porDependencia = new Map();
+  for (const item of CATALOGO_MODULOS_LICENCIADOS) {
+    for (const dep of item.depende || []) {
+      if (!porDependencia.has(dep)) porDependencia.set(dep, []);
+      porDependencia.get(dep).push(item.recurso);
+    }
+  }
+  const resultado = new Set();
+  function visitar(recurso) {
+    if (resultado.has(recurso)) return;
+    resultado.add(recurso);
+    for (const dependente of porDependencia.get(recurso) || []) visitar(dependente);
+  }
+  visitar(recursoRaiz);
+  return Array.from(resultado);
+}
+
+function montarPlanoMudancaModulo(chave, ativo, cfgAtual) {
+  validarCatalogoDependencias();
+  const item = obterModuloCatalogoPorChave(chave);
+  if (!item) {
+    const err = new Error('Módulo não encontrado no catálogo oficial.');
+    err.code = 'MODULO_CATALOGO_INEXISTENTE';
+    throw err;
+  }
+  const atual = cfgAtual || readConfig();
+  const habilitar = ativo === true;
+  const recursosAfetados = habilitar
+    ? fecharDependenciasRecursivas(item.recurso)
+    : fecharDependentesRecursivos(item.recurso);
+  const porRecurso = new Map(CATALOGO_MODULOS_LICENCIADOS.map((modulo) => [modulo.recurso, modulo]));
+  const prerequisitosFiscais = [];
+  if (habilitar) {
+    for (const recurso of recursosAfetados) {
+      const modulo = porRecurso.get(recurso);
+      if (modulo?.depende?.includes('fiscal')) prerequisitosFiscais.push(modulo.label);
+    }
+  }
+  const fiscalDisponivel = capacidadeFiscalDisponivel(atual);
+  if (habilitar && prerequisitosFiscais.length > 0 && !fiscalDisponivel) {
+    const err = new Error(
+      `Pré-requisito fiscal não atendido para: ${prerequisitosFiscais.join(', ')}. `
+      + 'Configure uma implantação ERP_FISCAL ou ERP_MULTICAIXA; o sistema não altera a configuração fiscal automaticamente.'
+    );
+    err.code = 'MODULO_PREREQUISITO_FISCAL_NAO_ATENDIDO';
+    err.modulos = prerequisitosFiscais;
+    throw err;
+  }
+  const alteracoes = [];
+  for (const recurso of recursosAfetados) {
+    const modulo = porRecurso.get(recurso);
+    if (!modulo) continue;
+    const estadoAtual = estadoModuloCatalogo(modulo, atual);
+    if (estadoAtual !== habilitar) {
+      alteracoes.push({
+        chave: modulo.chave,
+        recurso: modulo.recurso,
+        label: modulo.label,
+        estado: habilitar
+      });
+    }
+  }
+  return {
+    modulo_solicitado: { chave: item.chave, recurso: item.recurso, label: item.label, estado: habilitar },
+    prerequisitos_fiscais: prerequisitosFiscais,
+    prerequisito_fiscal_disponivel: habilitar ? fiscalDisponivel : null,
+    dependencias_ja_habilitadas: habilitar
+      ? recursosAfetados.filter((recurso) => estadoModuloCatalogo(porRecurso.get(recurso), atual)).map((recurso) => porRecurso.get(recurso).label)
+      : [],
+    dependencias_a_habilitar: habilitar
+      ? alteracoes.filter((alteracao) => alteracao.estado && alteracao.recurso !== item.recurso).map((alteracao) => alteracao.label)
+      : [],
+    modulo_e_dependentes_afetados: !habilitar
+      ? recursosAfetados.map((recurso) => porRecurso.get(recurso)?.label).filter(Boolean)
+      : [],
+    alteracoes
+  };
+}
+
+function aplicarPlanoMudancaModulo(chave, ativo, confirmado = false) {
+  if (confirmado !== true) {
+    const err = new Error('Confirmação explícita do Super Admin é obrigatória.');
+    err.code = 'MODULOS_MUDANCA_SEM_CONFIRMACAO';
+    throw err;
+  }
+  const atual = readConfig();
+  const plano = montarPlanoMudancaModulo(chave, ativo === true, atual);
+  const patch = {};
+  for (const alteracao of plano.alteracoes) {
+    patch[alteracao.chave] = alteracao.estado;
+  }
+  if (chave === 'habilitar_expedicao') patch.habilitar_faturamento = ativo === true;
+  if (chave === 'habilitar_faturamento') patch.habilitar_expedicao = ativo === true;
+  if (chave === 'habilitar_vendas_entrega') patch.habilitar_vendas_entrega = ativo === true;
+  if (Object.keys(patch).length === 0) return { plano, config: atual };
+  const salvo = saveConfig(Object.assign({}, atual, patch), {
+    alteracaoLicenciamentoAutorizada: true,
+    confirmado: true
+  });
+  return { plano, config: salvo };
+}
+
+function capacidadeFiscalDisponivel(cfg) {
+  const tipo = String(cfg?.tipoImplantacao || '').toUpperCase();
+  return tipo === 'ERP_FISCAL' || tipo === 'ERP_MULTICAIXA';
+}
+
+function chavesLicenciamentoPayload(payload) {
+  const encontradas = [];
+  if (!payload || typeof payload !== 'object') return encontradas;
+  const aliases = new Set([
+    'habilitar_vendas_entrega',
+    'habilitar_expedicao',
+    'habilitar_faturamento'
+  ]);
+  for (const item of CATALOGO_MODULOS_LICENCIADOS) aliases.add(item.chave);
+  for (const chave of aliases) {
+    if (Object.prototype.hasOwnProperty.call(payload, chave)) encontradas.push(chave);
+  }
+  return Array.from(new Set(encontradas));
+}
+
+function bloquearAlteracaoLicenciamentoGenerica(payload, atual = null) {
+  const chaves = chavesLicenciamentoPayload(payload);
+  if (chaves.length === 0) return;
+  if (atual && typeof atual === 'object') {
+    const alteradas = chaves.filter((chave) => {
+      if (!Object.prototype.hasOwnProperty.call(payload, chave)) return false;
+      if (!Object.prototype.hasOwnProperty.call(atual, chave)) return payload[chave] !== undefined;
+      return payload[chave] !== atual[chave];
+    });
+    if (alteradas.length === 0) return;
+    chaves.splice(0, chaves.length, ...alteradas);
+  }
+  const err = new Error(
+    'Alterações de módulos licenciados não são permitidas neste endpoint. Use /modulos/plano e /modulos/aplicar.'
+  );
+  err.code = 'MODULOS_BYPASS_ENDPOINT_BLOQUEADO';
+  err.chaves = chaves;
+  throw err;
+}
+
 function normalizarPdvModeloEmpresa(valor) {
   if (valor === null || valor === undefined || String(valor).trim() === '') {
     return DEFAULT_PDV_MODELO_EMPRESA;
@@ -70,6 +328,40 @@ const DEFAULT = {
   modulo_compra_facil: false,
   modulo_marketplace: false,
   modulo_crm: false,
+  modulo_dashboard: true,
+  modulo_mis: true,
+  modulo_monitoramento: true,
+  modulo_produtos: true,
+  modulo_insumos: true,
+  modulo_categorias: true,
+  modulo_compras: true,
+  modulo_central_entradas: true,
+  modulo_contagem_estoque: true,
+  modulo_financeiro: true,
+  modulo_contas_bancarias: true,
+  modulo_multi_caixa: true,
+  modulo_mesas: true,
+  modulo_cozinha_kds: true,
+  modulo_central_faturamento: true,
+  modulo_caixa: true,
+  modulo_clientes: true,
+  modulo_fornecedores: true,
+  modulo_central_contabil: true,
+  modulo_usuarios: true,
+  modulo_assinatura: true,
+  modulo_auditoria: true,
+  modulo_observabilidade: true,
+  modulo_central_equipamentos: true,
+  modulo_laboratorio_equipamentos: true,
+  modulo_enviar_balanca: true,
+  modulo_central_diagnostico: true,
+  modulo_dfe_auditoria: true,
+  modulo_configuracoes_avancadas: true,
+  modulo_mib_analytics: true,
+  modulo_enterprise_search: true,
+  modulo_knowledge_center: true,
+  modulo_cip_insights: true,
+  modulo_cds_copiloto: true,
   // Sprint 3.1 — impressão inteligente
   imprimir_comprovante_entrega: true,
   imprimir_comprovante_prestacao: true,
@@ -508,6 +800,19 @@ function normalizeLicencaMensagem(valor) {
 
 function normalizeConfig(obj) {
   const expedicaoComercial = resolverExpedicaoComercial(obj, DEFAULT.habilitar_expedicao);
+  const modulosCatalogo = {};
+  const chavesExistentes = new Set([
+    'habilitar_vendas_entrega', 'habilitar_expedicao', 'habilitar_faturamento',
+    'modulo_pdv', 'modulo_pedidos', 'modulo_nfe', 'modulo_nfce',
+    'modulo_historico_vendas', 'modulo_compra_facil', 'modulo_marketplace', 'modulo_crm'
+  ]);
+  CATALOGO_MODULOS_LICENCIADOS.forEach((item) => {
+    if (chavesExistentes.has(item.chave)) return;
+    modulosCatalogo[item.chave] = normalizeBoolFlag(
+      obj?.[item.chave],
+      DEFAULT[item.chave] !== false
+    );
+  });
   return {
     tipoImplantacao: String(obj?.tipoImplantacao || DEFAULT.tipoImplantacao).toUpperCase(),
     modoOperacao: String(obj?.modoOperacao || DEFAULT.modoOperacao).toUpperCase(),
@@ -529,6 +834,7 @@ function normalizeConfig(obj) {
     modulo_compra_facil: normalizeBoolFlag(obj?.modulo_compra_facil, DEFAULT.modulo_compra_facil),
     modulo_marketplace: normalizeBoolFlag(obj?.modulo_marketplace, DEFAULT.modulo_marketplace),
     modulo_crm: normalizeBoolFlag(obj?.modulo_crm, DEFAULT.modulo_crm),
+    ...modulosCatalogo,
     imprimir_comprovante_entrega: normalizeBoolFlag(
       obj?.imprimir_comprovante_entrega,
       DEFAULT.imprimir_comprovante_entrega
@@ -663,6 +969,21 @@ function getRecursos(cfg) {
     terminaisPdv: false
   };
 
+  CATALOGO_MODULOS_LICENCIADOS.forEach((item) => {
+    if (Object.prototype.hasOwnProperty.call(recursos, item.recurso)) return;
+    let habilitado = config[item.chave] !== false;
+    for (const dep of item.depende || []) {
+      if (dep === 'fiscal' && !recursos.fiscal) habilitado = false;
+      if (dep === 'nfe' && !nfe) habilitado = false;
+      if (dep === 'expedicao' && !expedicao) habilitado = false;
+      if (dep === 'pedidos' && !pedidos) habilitado = false;
+      if (dep === 'produtos' && config.modulo_produtos === false) habilitado = false;
+      if (dep === 'centralEquipamentos' && config.modulo_central_equipamentos === false) habilitado = false;
+      if (dep === 'financeiro' && config.modulo_financeiro === false) habilitado = false;
+    }
+    recursos[item.recurso] = habilitado;
+  });
+
   if (tipo === 'ERP_MULTICAIXA') {
     recursos.multiCaixa = true;
     recursos.clienteServidor = true;
@@ -672,6 +993,8 @@ function getRecursos(cfg) {
   if (tipo === 'ERP_FISCAL' && modo === 'CLIENTE_SERVIDOR') {
     recursos.clienteServidor = false;
   }
+  recursos.multiCaixa = tipo === 'ERP_MULTICAIXA'
+    && config.modulo_multi_caixa !== false;
 
   return {
     tipoImplantacao: tipo,
@@ -689,6 +1012,17 @@ function getRecursos(cfg) {
     modulo_compra_facil: recursos.compraFacil,
     modulo_marketplace: recursos.marketplace,
     modulo_crm: recursos.crm,
+    modulos_catalogo: CATALOGO_MODULOS_LICENCIADOS,
+    ...Object.fromEntries(CATALOGO_MODULOS_LICENCIADOS
+      .filter((item) => ![
+        'habilitar_vendas_entrega', 'habilitar_expedicao', 'habilitar_faturamento',
+        'modulo_pdv', 'modulo_pedidos', 'modulo_nfe', 'modulo_nfce',
+        'modulo_historico_vendas', 'modulo_compra_facil', 'modulo_marketplace', 'modulo_crm'
+      ].includes(item.chave))
+      .map((item) => [
+      item.chave,
+      config[item.chave] !== false
+    ])),
     licenca_dias_aviso: config.licenca_dias_aviso,
     licenca_chave_pix: config.licenca_chave_pix,
     licenca_whatsapp_url: config.licenca_whatsapp_url,
@@ -921,7 +1255,7 @@ async function saveConfigComValidacaoPdv(obj, opts = {}) {
   return saveConfig(obj);
 }
 
-function saveConfig(obj) {
+function saveConfig(obj, opts = {}) {
   const validation = validateConfig(obj);
   if (!validation.valid) {
     const error = new Error(validation.errors.join('; '));
@@ -941,6 +1275,10 @@ function saveConfig(obj) {
   );
 
   const current = readConfig();
+  if (opts.alteracaoLicenciamentoAutorizada !== true
+      || opts.confirmado !== true) {
+    bloquearAlteracaoLicenciamentoGenerica(obj, current);
+  }
   const modoGlobalSalvar = resolverModoGlobalParaSalvar(current, obj, validation);
   const toSave = {
     ...current,
@@ -997,6 +1335,16 @@ function saveConfig(obj) {
     modulo_compra_facil: pickBool(obj, 'modulo_compra_facil', validation.config, current),
     modulo_marketplace: pickBool(obj, 'modulo_marketplace', validation.config, current),
     modulo_crm: pickBool(obj, 'modulo_crm', validation.config, current),
+    ...Object.fromEntries(CATALOGO_MODULOS_LICENCIADOS
+      .filter((item) => ![
+        'habilitar_vendas_entrega', 'habilitar_expedicao', 'habilitar_faturamento',
+        'modulo_pdv', 'modulo_pedidos', 'modulo_nfe', 'modulo_nfce',
+        'modulo_historico_vendas', 'modulo_compra_facil', 'modulo_marketplace', 'modulo_crm'
+      ].includes(item.chave))
+      .map((item) => [
+        item.chave,
+        pickBool(obj, item.chave, validation.config, current)
+      ])),
     licenca_dias_aviso: Object.prototype.hasOwnProperty.call(obj || {}, 'licenca_dias_aviso')
       ? validation.config.licenca_dias_aviso
       : (current.licenca_dias_aviso || DEFAULT.licenca_dias_aviso),
@@ -1040,7 +1388,19 @@ function saveConfig(obj) {
   };
 
   ensureConfigFile();
-  fs.writeFileSync(getConfigPath(), JSON.stringify(toSave, null, 2), 'utf8');
+  const configPath = getConfigPath();
+  const tempPath = `${configPath}.tmp`;
+  try {
+    fs.writeFileSync(tempPath, JSON.stringify(toSave, null, 2), 'utf8');
+    fs.renameSync(tempPath, configPath);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
+    } catch (_) {}
+    const wrapped = new Error(`Falha ao persistir configuracoes.json: ${err.message}`);
+    wrapped.code = 'CONFIGURACOES_PERSISTENCIA_FALHOU';
+    throw wrapped;
+  }
   syncElectronConfig(toSave);
   reloadGlobalConfig();
   return toSave;
@@ -1052,7 +1412,19 @@ function savePadraoFiscal(obj) {
   const toSave = { ...current, ...padrao };
 
   ensureConfigFile();
-  fs.writeFileSync(getConfigPath(), JSON.stringify(toSave, null, 2), 'utf8');
+  const configPath = getConfigPath();
+  const tempPath = `${configPath}.tmp`;
+  try {
+    fs.writeFileSync(tempPath, JSON.stringify(toSave, null, 2), 'utf8');
+    fs.renameSync(tempPath, configPath);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
+    } catch (_) {}
+    const wrapped = new Error(`Falha ao persistir configuracoes.json: ${err.message}`);
+    wrapped.code = 'CONFIGURACOES_PERSISTENCIA_FALHOU';
+    throw wrapped;
+  }
   reloadGlobalConfig();
   return toSave;
 }
@@ -1153,8 +1525,14 @@ module.exports = {
     };
   },
   getRecursos,
+  CATALOGO_MODULOS_LICENCIADOS,
   getLicenciamentoCds,
   resolveModuloFlag,
+  montarPlanoMudancaModulo,
+  aplicarPlanoMudancaModulo,
+  detectarCicloDependenciasCatalogo,
+  capacidadeFiscalDisponivel,
+  chavesLicenciamentoPayload,
   getModoRedeElectron,
   getModoRedeEstacaoElectron,
   readElectronStationConfig,

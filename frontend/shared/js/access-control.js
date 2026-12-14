@@ -20,10 +20,11 @@ const PERMISSOES_PAGINAS = {
     vendas: 'vendas',
     entregas: 'vendas',
     faturamento: 'vendas',
-    pedidos: 'vendas',
-    mesas: 'vendas',
-    'cozinha-kds': 'vendas',
-    'cozinha-gerencial': 'vendas',
+    pedidos: 'pedidos_visualizar',
+    mesas: 'mesas_acessar',
+    'cozinha-kds': 'cozinha_visualizar',
+    'bar-kds': 'cozinha_visualizar',
+    'cozinha-gerencial': 'cozinha_visualizar',
     'cozinha-unidades': 'configuracoes',
     'cozinha-roteamento': 'configuracoes',
     'nfe-central': 'fiscal',
@@ -34,6 +35,7 @@ const PERMISSOES_PAGINAS = {
     'central-contabil': 'fiscal',
     consulta: 'pdv',
     reimpressao: 'vendas',
+    'origens-venda': 'pdv',
     financeiro: 'financeiro',
     categorias: 'categorias',
     fiscal: 'fiscal',
@@ -56,6 +58,16 @@ const PERMISSOES_PAGINAS = {
 /** Permissões que habilitam acesso à retaguarda (ERP). */
 const PERMISSOES_RETAGUARDA = new Set([
     'produtos', 'clientes', 'compras', 'fornecedores', 'vendas',
+    'pedidos_visualizar', 'mesas_acessar', 'pedidos_enviar_cozinha',
+    'cozinha_visualizar', 'cozinha_iniciar_preparacao',
+    'cozinha_marcar_pronto', 'cozinha_confirmar_retirada',
+    'pedidos_criar', 'pedidos_editar', 'pedidos_cancelar',
+    'mesas_abrir_atendimento', 'mesas_encerrar_atendimento',
+    'mesas_transferir_atendimento', 'mesas_administrar',
+    'cozinha_voltar_aguardando', 'cozinha_concluir_preparacao',
+    'cozinha_cancelar_item', 'cozinha_cancelar_rodada',
+    'cozinha_gerenciar_turno', 'cozinha_gerenciar_configuracoes',
+    'cozinha_gerenciar_estrutura', 'cozinha_gerenciar_impressao',
     'financeiro', 'categorias', 'fiscal', 'configuracoes', 'equipamentos', 'usuarios',
     'relatorios', 'auditoria', 'caixa', 'caixas'
 ]);
@@ -87,6 +99,42 @@ function obterPermissoesUsuario() {
         perfil: String(user.perfil || 'USUARIO').trim().toUpperCase(),
         permissoes: normalizarPermissoes(user.permissoes)
     };
+}
+
+async function carregarSessaoVerificada() {
+    const token = localStorage.getItem('token');
+    if (!token) {
+        localStorage.removeItem('user');
+        return null;
+    }
+    try {
+        const resposta = await fetch('/api/auth/sessao', {
+            method: 'GET',
+            headers: {
+                Accept: 'application/json',
+                Authorization: 'Bearer ' + token
+            },
+            cache: 'no-store'
+        });
+        if (!resposta.ok) throw { status: resposta.status };
+        const dados = await resposta.json();
+        if (!dados || dados.sucesso !== true || !dados.usuario) throw { status: 401 };
+        localStorage.setItem('user', JSON.stringify(dados.usuario));
+        window.dispatchEvent(new CustomEvent('cds-sessao-permissoes-recarregadas', {
+            detail: dados.usuario
+        }));
+        return dados.usuario;
+    } catch (erro) {
+        localStorage.removeItem('token');
+        localStorage.removeItem('user');
+        try {
+            document.cookie = 'cds_token=; Path=/; SameSite=Lax; Max-Age=0';
+        } catch (_cookieErr) { /* ignore */ }
+        if (window.CdsEmpresaContexto && typeof window.CdsEmpresaContexto.limpar === 'function') {
+            window.CdsEmpresaContexto.limpar();
+        }
+        return null;
+    }
 }
 
 function isSuperAdminUser() {
@@ -122,12 +170,14 @@ function podeAbrirERP(user) {
  */
 function podeAbrirPDV(user) {
     const u = user || obterUsuarioLogado();
+    const role = String(u.role || '').trim().toLowerCase();
+    const perfil = String(u.perfil || u.nivel || '').trim().toUpperCase();
 
-    if (podeAbrirERP(u)) return true;
+    // Bypass administrativo — não herdar PDV só porque o usuário abre o ERP.
+    if (role === 'admin' || ['SUPER_ADMIN', 'ADMIN'].includes(perfil)) return true;
     if (isUsuarioCaixa(u)) return true;
 
-    const { role, permissoes } = obterPermissoesUsuario();
-    if (role === 'admin') return true;
+    const permissoes = normalizarPermissoes(u.permissoes);
     return permissoes.includes('pdv') || permissoes.includes('caixa');
 }
 
@@ -275,6 +325,7 @@ function usuarioTemPermissao(page) {
     }
 
     if (role === 'admin') return true;
+    if (role === 'supervisor') return true;
 
     const permissaoNecessaria = PERMISSOES_PAGINAS[page];
     if (!permissaoNecessaria) return false;
@@ -305,6 +356,9 @@ function redirecionarSeModuloNegado(moduloAtual) {
 
     localStorage.removeItem('token');
     localStorage.removeItem('user');
+    try {
+        document.cookie = 'cds_token=; Path=/; SameSite=Lax; Max-Age=0';
+    } catch (_cookieErr) { /* ignore */ }
     if (window.CdsEmpresaContexto && typeof window.CdsEmpresaContexto.limpar === 'function') {
         window.CdsEmpresaContexto.limpar();
     } else {
@@ -320,11 +374,22 @@ window.PERMISSOES_PAGINAS = PERMISSOES_PAGINAS;
 window.PERMISSOES_RETAGUARDA = PERMISSOES_RETAGUARDA;
 window.PERMISSOES_MODULO_ERP = PERMISSOES_MODULO_ERP;
 window.obterPermissoesUsuario = obterPermissoesUsuario;
+window.carregarSessaoVerificada = carregarSessaoVerificada;
 window.isSuperAdminUser = isSuperAdminUser;
 window.podeGerenciarUsuariosSistema = podeGerenciarUsuariosSistema;
 window.podeAbrirERP = podeAbrirERP;
 window.podeAbrirPDV = podeAbrirPDV;
 window.temPermissaoRetaguarda = temPermissaoRetaguarda;
+window.temPermissaoIndividual = function temPermissaoIndividual(permissao, user) {
+    const u = user || obterUsuarioLogado();
+    const role = String(u.role || '').trim().toLowerCase();
+    const perfil = String(u.perfil || u.nivel || '').trim().toUpperCase();
+    if (role === 'admin' || role === 'supervisor' ||
+        ['SUPER_ADMIN', 'ADMIN'].includes(perfil)) return true;
+    const permissoes = normalizarPermissoes(u.permissoes);
+    return typeof permissao === 'string' && permissoes.includes(permissao);
+};
+window.usuarioTemPermissao = usuarioTemPermissao;
 window.isUsuarioAdministrador = isUsuarioAdministrador;
 window.isUsuarioCaixa = isUsuarioCaixa;
 window.podeAcessarModulo = podeAcessarModulo;

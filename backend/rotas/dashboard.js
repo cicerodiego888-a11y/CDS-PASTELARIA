@@ -527,11 +527,54 @@ router.get('/resumo', verificarPermissaoEspecifica('relatorios'), async (req, re
         } catch (e) {
           return { pendentes: 0, concluidas: 0, erros: 0, ultima_sincronizacao: null };
         }
+      })(),
+
+      cozinha_tempos: await (async () => {
+        try {
+          const CozinhaMetricasTempo = require('../services/cozinha/CozinhaMetricasTempoService');
+          return await CozinhaMetricasTempo.obterMetricasTempoEmpresa({ empresaId }, { db });
+        } catch (e) {
+          return {
+            success: false,
+            disponivel: false,
+            motivo: 'ERRO',
+            mensagem: e && e.message ? String(e.message) : 'Falha ao ler métricas da cozinha.'
+          };
+        }
       })()
     });
   } catch (err) {
     console.error('Erro no dashboard /resumo:', err);
     res.status(500).json({ error: err.message });
+  }
+});
+
+/** Métricas de tempo da cozinha em tempo real (polling leve do Command Center). */
+router.get('/cozinha-tempos', verificarPermissaoEspecifica('relatorios'), async (req, res) => {
+  try {
+    let misEmpresa;
+    try {
+      misEmpresa = await resolverEmpresaIdParaMis(req, { db });
+    } catch (empErr) {
+      return res.status(statusDeErroEmpresaMis(empErr)).json({
+        error: empErr.message,
+        code: empErr.code,
+        empresa_id: empErr.empresa_id != null ? empErr.empresa_id : undefined
+      });
+    }
+    const CozinhaMetricasTempo = require('../services/cozinha/CozinhaMetricasTempoService');
+    const out = await CozinhaMetricasTempo.obterMetricasTempoEmpresa(
+      { empresaId: Number(misEmpresa.empresaId) },
+      { db }
+    );
+    return res.status(200).json(out);
+  } catch (err) {
+    console.error('Erro no dashboard /cozinha-tempos:', err);
+    return res.status(err.statusCode || 500).json({
+      success: false,
+      error: err.message,
+      codigo: err.codigo
+    });
   }
 });
 

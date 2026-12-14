@@ -90,11 +90,13 @@ function aplicarEmpresaNoRequest(req, empresaId) {
     req.headers['x-empresa-id'] = String(id);
   }
   if (req.body && typeof req.body === 'object') {
-    if (Object.prototype.hasOwnProperty.call(req.body, 'empresa_id')) {
-      delete req.body.empresa_id;
-    }
-    if (Object.prototype.hasOwnProperty.call(req.body, 'empresaId')) {
-      delete req.body.empresaId;
+    for (const chave of [
+      'empresa_id', 'empresaId', 'empresa_venda_id', 'empresaVendaId',
+      'selecao_empresa_id', 'selecaoEmpresaId'
+    ]) {
+      if (Object.prototype.hasOwnProperty.call(req.body, chave)) {
+        delete req.body[chave];
+      }
     }
   }
   // Garante que o núcleo de pagamento não reuse resolução financeira do header antigo.
@@ -128,6 +130,79 @@ function validarCaixaDaEmpresaSelecionada(req, empresaId, opcoes = {}) {
   }
 }
 
+function primeiroInteiroPositivo(...valores) {
+  for (const v of valores) {
+    if (v == null || v === '') continue;
+    const n = Number(v);
+    if (Number.isInteger(n) && n > 0) return n;
+  }
+  return null;
+}
+
+/**
+ * PDV MULTIEMPRESA — seleção manual da empresa da venda.
+ * `empresa_venda_id` = escolha atual do operador no PDV.
+ * `selecao_empresa_id` = empresa já validada pelo preview (trava do início da operação).
+ * Divergência entre os dois é bloqueio: uma operação iniciada numa empresa
+ * não pode ser finalizada em outra.
+ *
+ * @returns {{ manualId: number|null, bloqueio: object|null }}
+ */
+function resolverSelecaoManualEmpresa(body = {}) {
+  const manualBruto = body.empresa_venda_id != null ? body.empresa_venda_id : body.empresaVendaId;
+  const validadaBruta = body.selecao_empresa_id != null ? body.selecao_empresa_id : body.selecaoEmpresaId;
+  const manualId = primeiroInteiroPositivo(manualBruto);
+  const validadaId = primeiroInteiroPositivo(validadaBruta);
+
+  const manualInformado = manualBruto != null && manualBruto !== '';
+  const validadaInformada = validadaBruta != null && validadaBruta !== '';
+  if ((manualInformado && manualId == null) || (validadaInformada && validadaId == null)) {
+    return {
+      manualId: null,
+      bloqueio: {
+        codigo: CODIGOS_BLOQUEIO.SELECAO_EMPRESA_INVALIDA,
+        mensagem: 'Empresa da venda informada de forma inválida. Selecione a empresa novamente no PDV.',
+        statusCode: 400
+      }
+    };
+  }
+  if (manualId != null && validadaId != null && manualId !== validadaId) {
+    return {
+      manualId: null,
+      bloqueio: {
+        codigo: CODIGOS_BLOQUEIO.EMPRESA_SELECAO_DIVERGENTE,
+        mensagem: 'A empresa da venda diverge da empresa validada no início da operação. Limpe o carrinho ou volte à empresa correta antes de finalizar.',
+        statusCode: 409,
+        empresa_id: validadaId
+      }
+    };
+  }
+  return { manualId: manualId != null ? manualId : validadaId, bloqueio: null };
+}
+
+/**
+ * Backend é a autoridade: a empresa manual só vale se o operador tiver
+ * autorização formal (vínculo usuário↔empresa ou perfil administrativo).
+ */
+async function exigirAutorizacaoEmpresaManual(usuario, usuarioId, empresaId, deps = {}) {
+  const UsuarioEmpresaService = deps.UsuarioEmpresaService
+    || require('../empresas/UsuarioEmpresaService');
+  const sujeito = usuario != null
+    ? usuario
+    : (deps.user != null ? deps.user : (usuarioId != null ? { id: usuarioId } : null));
+  try {
+    await UsuarioEmpresaService.exigirEmpresaAutorizada(sujeito, empresaId, { db: deps.db });
+    return null;
+  } catch (err) {
+    return {
+      codigo: (err && err.code) || CODIGOS_BLOQUEIO.EMPRESA_NAO_AUTORIZADA,
+      mensagem: (err && err.message) || 'Operador sem autorização para a empresa selecionada.',
+      statusCode: (err && err.status) || 403,
+      empresa_id: empresaId
+    };
+  }
+}
+
 /**
  * Avalia capacidade + política (consulta). Não persiste venda.
  */
@@ -135,6 +210,19 @@ async function avaliarSelecaoEmpresaPdv(entrada = {}, deps = {}) {
   const body = entrada.body || {};
   const itens = extrairItensCarrinho(entrada);
   const saldo = resolverTipoSaldoParaCapacidade(body);
+
+  const manual = resolverSelecaoManualEmpresa(body);
+  if (manual.bloqueio) {
+    return {
+      aplicada: true,
+      selecionada: null,
+      bloqueio: manual.bloqueio,
+      capacidade: null,
+      hashCarrinho: hashCarrinho(itens),
+      tipoSaldo: null,
+      selecaoManual: true
+    };
+  }
 
   if (saldo.indeterminado) {
     return {
@@ -153,6 +241,29 @@ async function avaliarSelecaoEmpresaPdv(entrada = {}, deps = {}) {
   const usuario = entrada.usuario != null
     ? entrada.usuario
     : (entrada.user != null ? entrada.user : null);
+
+  // Seleção manual: autorização formal antes de avaliar capacidade.
+  // O backend nunca confia na empresa informada pelo frontend sem vínculo.
+  if (manual.manualId != null) {
+    const negada = await exigirAutorizacaoEmpresaManual(
+      usuario,
+      entrada.usuarioId,
+      manual.manualId,
+      { ...deps, user: entrada.user || usuario }
+    );
+    if (negada) {
+      return {
+        aplicada: true,
+        selecionada: null,
+        bloqueio: negada,
+        capacidade: null,
+        hashCarrinho: hashCarrinho(itens),
+        tipoSaldo: saldo.tipoSaldo,
+        selecaoManual: true
+      };
+    }
+  }
+
   const capacidade = await avaliarCapacidadeCarrinho({
     itens,
     usuarioId: entrada.usuarioId != null
@@ -163,7 +274,8 @@ async function avaliarSelecaoEmpresaPdv(entrada = {}, deps = {}) {
     modoOperacional: 'MULTIEMPRESA',
     tipoSaldo: saldo.tipoSaldo,
     exigirFiscalValido: saldo.exigirFiscalValido === true,
-    empresaOperacionalId: entrada.empresaOperacionalId
+    empresaOperacionalId: entrada.empresaOperacionalId,
+    empresaManualId: manual.manualId
   }, deps);
 
   if (capacidade.bloqueio) {
@@ -172,11 +284,16 @@ async function avaliarSelecaoEmpresaPdv(entrada = {}, deps = {}) {
       selecionada: null,
       bloqueio: {
         codigo: capacidade.bloqueio.codigo,
-        mensagem: montarMensagemBloqueio(capacidade)
+        mensagem: capacidade.bloqueio.mensagem
+          || montarMensagemBloqueio(capacidade),
+        empresa_id: capacidade.bloqueio.empresa_id || manual.manualId || undefined,
+        gargalos: capacidade.bloqueio.gargalos || undefined,
+        statusCode: capacidade.bloqueio.statusCode || undefined
       },
       capacidade,
       hashCarrinho: capacidade.meta && capacidade.meta.hashCarrinho,
-      tipoSaldo: saldo.tipoSaldo
+      tipoSaldo: saldo.tipoSaldo,
+      selecaoManual: manual.manualId != null
     };
   }
 
@@ -187,7 +304,8 @@ async function avaliarSelecaoEmpresaPdv(entrada = {}, deps = {}) {
     capacidade,
     hashCarrinho: capacidade.meta && capacidade.meta.hashCarrinho,
     tipoSaldo: saldo.tipoSaldo,
-    justificativa: capacidade.selecionada && capacidade.selecionada.justificativa
+    justificativa: capacidade.selecionada && capacidade.selecionada.justificativa,
+    selecaoManual: manual.manualId != null
   };
 }
 
@@ -219,7 +337,7 @@ async function aplicarSelecaoEmpresaNaVendaPdv(req, context, contract, deps = {}
     throw erroSelecao(
       resultado.bloqueio.codigo,
       resultado.bloqueio.mensagem,
-      409,
+      resultado.bloqueio.statusCode || 409,
       {
         selecao: resultado,
         gargalos: (resultado.capacidade && resultado.capacidade.porEmpresa) || []
@@ -245,7 +363,8 @@ async function aplicarSelecaoEmpresaNaVendaPdv(req, context, contract, deps = {}
     justificativa: resultado.justificativa,
     hashCarrinho: resultado.hashCarrinho,
     tipoSaldo: resultado.tipoSaldo,
-    matrizId: resultado.capacidade && resultado.capacidade.matrizId
+    matrizId: resultado.capacidade && resultado.capacidade.matrizId,
+    selecaoManual: resultado.selecaoManual === true
   };
 
   return {
@@ -272,6 +391,8 @@ function responderBloqueioSelecao(res, err) {
 module.exports = {
   avaliarSelecaoEmpresaPdv,
   aplicarSelecaoEmpresaNaVendaPdv,
+  resolverSelecaoManualEmpresa,
+  exigirAutorizacaoEmpresaManual,
   resolverTipoSaldoParaCapacidade,
   extrairItensCarrinho,
   aplicarEmpresaNoRequest,

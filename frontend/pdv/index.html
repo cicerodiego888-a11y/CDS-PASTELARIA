@@ -12,6 +12,7 @@
     <link rel="stylesheet" href="/css/pdv.css">
     <link rel="stylesheet" href="/css/pdv-themes.css">
     <link rel="stylesheet" href="/shared/css/muv-comprovante.css">
+    <link rel="stylesheet" href="/components/cdsinho3d/CDSinhoStyles.css">
 </head>
 <body>
     <div class="container-fluid">
@@ -56,6 +57,11 @@
                         <li class="nav-item">
                             <a class="nav-link text-white" href="#" data-page="reimpressao">
                                 <i class="fas fa-print"></i> Reimpressão de Cupom
+                            </a>
+                        </li>
+                        <li class="nav-item">
+                            <a class="nav-link text-white" href="#" data-page="origens-venda">
+                                <i class="fas fa-store"></i> Origens da venda
                             </a>
                         </li>
                         <li class="nav-item" id="nav-nome-terminal-pdv" style="display:none">
@@ -144,15 +150,13 @@
     <script src="/pdv/js/decisaoConfirmacaoPagamento.js"></script>
     <script src="/pdv/js/pagamentoSequencial.js"></script>
     <script src="/pdv/js/interacaoPagamentoMisto.js"></script>
+    <script src="/pdv/js/pdv-calc-posicao.js"></script>
+    <script src="/components/CDSinho3D.js?v=cdsinho-20261212-01"></script>
     <script src="/pdv/js/pdv.js"></script>
     <script src="/pdv/js/pdv-appearance-panel.js"></script>
     <script src="/shared/js/nomeTerminalPdv.js"></script>
-    <script src="/pdv/js/caixa.js"></script>
-    <script src="/pdv/js/clientes.js"></script>
-    <script src="/pdv/js/vendas.js"></script>
-    <script src="/pdv/js/entregas.js"></script>
     <script src="/shared/js/AgentSDK.js"></script>
-    <script src="/shared/js/cds-copiloto-widget.js"></script>
+    <script src="/shared/js/cds-copiloto-widget.js?v=cdsinho-20261212-01"></script>
     <script src="/pdv/js/app.js"></script>
     <script>
         if (typeof initCdsCopilotoWidget === 'function') initCdsCopilotoWidget();

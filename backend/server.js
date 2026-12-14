@@ -22,8 +22,9 @@ const express = require('express');
 const cors = require('cors');
 const bodyParser = require('body-parser');
 const http = require('http');
+const compression = require('compression');
 const { isCorsOriginAllowed } = require('./config/secrets');
-const { verificarToken } = require('./middleware/auth');
+const { verificarToken, verificarPermissaoEspecifica, verificarQualquerPermissaoEspecifica, exigirPerfilAjusteEstoque } = require('./middleware/auth');
 const validarTerminalMobile = require('./middleware/validarTerminalMobile');
 
 const app = express();
@@ -46,6 +47,38 @@ app.use((req, res, next) => {
 app.use(cspHeadersMiddleware);
 app.use(bodyParser.json());
 app.use(bodyParser.urlencoded({ extended: true }));
+app.use(compression({
+    threshold: 1024,
+    level: 6,
+    filter(req, res) {
+        if (req.method === 'HEAD') return false;
+        if (req.headers.range) return false;
+        if (String(req.headers['cache-control'] || '').toLowerCase().includes('no-transform')) return false;
+
+        const caminho = String(req.path || '').toLowerCase();
+        if (
+            caminho === '/api/tef/eventos'
+            || caminho.startsWith('/api/impressao')
+            || /\.(?:pdf|zip|gz|7z|rar|png|jpe?g|gif|webp|ico|mp3|mp4|wav|woff2?)$/.test(caminho)
+        ) {
+            return false;
+        }
+
+        const contentType = String(res.getHeader('Content-Type') || '').toLowerCase();
+        if (
+            contentType.includes('text/event-stream')
+            || contentType.includes('application/octet-stream')
+            || contentType.includes('application/pdf')
+            || contentType.includes('application/zip')
+            || contentType.startsWith('image/')
+            || contentType.startsWith('audio/')
+            || contentType.startsWith('video/')
+        ) {
+            return false;
+        }
+        return compression.filter(req, res);
+    }
+}));
 
 app.get('/ping', (req, res) => {
     res.json({ status: 'ok' });
@@ -68,11 +101,71 @@ app.use((req, res, next) => {
   return res.redirect(302, '/pdv');
 });
 
-app.use(express.static(path.join(__dirname, '../frontend')));
+// Páginas Mobile protegidas: handlers ANTES do express.static.
+// Sem isso, /mobile*/index.html era entregue com HTTP 200 sem autenticação.
+const frontendRoot = path.join(__dirname, '../frontend');
+const configService = require('./services/configuracaoService');
+configService.ensureConfigFile();
+configService.reloadGlobalConfig();
+app.get(['/mobile', '/mobile/', '/mobile/index.html'], verificarToken, (req, res) => {
+    res.sendFile(path.join(frontendRoot, 'mobile/index.html'));
+});
+app.get(['/mobile-pedido', '/mobile-pedido/', '/mobile-pedido/index.html'], verificarQualquerPermissaoEspecifica([
+    'pedidos_visualizar', 'pedidos_criar', 'pedidos_editar', 'pedidos_cancelar', 'pedidos_enviar_cozinha'
+]), (req, res) => {
+    if (!configService.recursoHabilitado('pedidos')) return res.status(404).json({ error: 'Módulo não licenciado.' });
+    res.sendFile(path.join(frontendRoot, 'mobile-pedido/index.html'));
+});
+app.get(['/mobile-mesas', '/mobile-mesas/', '/mobile-mesas/index.html'], verificarQualquerPermissaoEspecifica([
+    'mesas_acessar', 'mesas_abrir_atendimento', 'mesas_encerrar_atendimento',
+    'mesas_transferir_atendimento', 'mesas_administrar', 'pedidos_criar'
+]), (req, res) => {
+    if (!configService.recursoHabilitado('pedidos')) return res.status(404).json({ error: 'Módulo não licenciado.' });
+    res.sendFile(path.join(frontendRoot, 'mobile-mesas/index.html'));
+});
+app.get(['/mobile-pdv', '/mobile-pdv/', '/mobile-pdv/index.html'], verificarPermissaoEspecifica('pdv'), (req, res) => {
+    if (!configService.recursoHabilitado('pdv')) return res.status(404).json({ error: 'Módulo não licenciado.' });
+    res.sendFile(path.join(frontendRoot, 'mobile-pdv/index.html'));
+});
+app.get(['/mobile-contagem', '/mobile-contagem/', '/mobile-contagem/index.html'], exigirPerfilAjusteEstoque(), (req, res) => {
+    if (!configService.recursoHabilitado('contagemEstoque')) return res.status(404).json({ error: 'Módulo não licenciado.' });
+    res.sendFile(path.join(frontendRoot, 'mobile-contagem/index.html'));
+});
+
+app.use((req, res, next) => {
+    if (req.method === 'GET' || req.method === 'HEAD') {
+        const caminho = String(req.path || '').toLowerCase();
+        if (
+            caminho.endsWith('.html')
+            || caminho.endsWith('.js')
+            || caminho.endsWith('.css')
+            || caminho === '/erp'
+            || caminho === '/pdv'
+            || caminho === '/login'
+        ) {
+            res.setHeader('Cache-Control', 'no-cache');
+        }
+    }
+    next();
+});
+app.use(express.static(path.join(__dirname, '../frontend'), {
+    setHeaders(res, arquivo) {
+        const nome = String(arquivo || '').toLowerCase();
+        if (/\.(?:html|js|css)$/.test(nome)) {
+            res.setHeader('Cache-Control', 'no-cache');
+        } else if (/\.(?:png|jpe?g|gif|webp|ico|svg|woff2?|ttf|eot)$/.test(nome)) {
+            res.setHeader('Cache-Control', 'public, max-age=86400');
+        }
+    }
+}));
 
 // Branding oficial 1.0 — assets canônicos (Electron + Web)
 const brandingRoot = path.join(__dirname, '../assets/branding');
-app.use('/branding', express.static(brandingRoot));
+app.use('/branding', express.static(brandingRoot, {
+    setHeaders(res) {
+        res.setHeader('Cache-Control', 'public, max-age=86400');
+    }
+}));
 
 // Compatibilidade: URL legada da logo
 app.get('/shared/img/logo-cds-sistemas.png', (req, res) => {
@@ -92,10 +185,18 @@ function getWritableStoragePath() {
   }
   
   // primeiro tenta no local correto (produção)
-  app.use('/storage', express.static(path.join(getWritableStoragePath(), 'storage')));
+  app.use('/storage', express.static(path.join(getWritableStoragePath(), 'storage'), {
+    setHeaders(res) {
+      res.setHeader('Cache-Control', 'private, max-age=3600');
+    }
+  }));
   
   // fallback (para desenvolvimento)
-  app.use('/storage', express.static(path.join(__dirname, '../storage')));
+  app.use('/storage', express.static(path.join(__dirname, '../storage'), {
+    setHeaders(res) {
+      res.setHeader('Cache-Control', 'private, max-age=3600');
+    }
+  }));
 
 // Rotas públicas
 const { router: authRouter } = require('./rotas/auth');
@@ -112,8 +213,6 @@ app.get('/api/configuracoes/login_background', (req, res) => {
     });
 });
 
-const frontendRoot = path.join(__dirname, '../frontend');
-
 // Login e módulos ERP/PDV (páginas HTML)
 app.get('/login', (req, res) => {
     res.sendFile(path.join(frontendRoot, 'shared/login.html'));
@@ -121,22 +220,6 @@ app.get('/login', (req, res) => {
 
 app.get(['/cozinha', '/cozinha/'], (req, res) => {
     res.sendFile(path.join(frontendRoot, 'cozinha-tv/index.html'));
-});
-
-app.get(['/mobile', '/mobile/'], (req, res) => {
-    res.sendFile(path.join(frontendRoot, 'mobile/index.html'));
-});
-app.get(['/mobile-pedido', '/mobile-pedido/'], (req, res) => {
-    res.sendFile(path.join(frontendRoot, 'mobile-pedido/index.html'));
-});
-app.get(['/mobile-mesas', '/mobile-mesas/'], (req, res) => {
-    res.sendFile(path.join(frontendRoot, 'mobile-mesas/index.html'));
-});
-app.get(['/mobile-pdv', '/mobile-pdv/'], (req, res) => {
-    res.sendFile(path.join(frontendRoot, 'mobile-pdv/index.html'));
-});
-app.get(['/mobile-contagem', '/mobile-contagem/'], (req, res) => {
-    res.sendFile(path.join(frontendRoot, 'mobile-contagem/index.html'));
 });
 
 app.get(['/erp', '/erp/'], verificarToken, (req, res) => {
@@ -194,11 +277,7 @@ const centralEquipamentosRoutes = require('./rotas/central-equipamentos');
 const configuracoesAvancadasRoutes = require('./rotas/configuracoes_avancadas');
 const plataformaRoutes = require('./rotas/plataforma');
 const observabilidadeRoutes = require('./rotas/observabilidade');
-const { exigirRecurso } = require('./middleware/validarRecursoImplantacao');
-const configService = require('./services/configuracaoService');
-
-configService.ensureConfigFile();
-configService.reloadGlobalConfig();
+const { exigirRecurso, exigirQualquerRecurso } = require('./middleware/validarRecursoImplantacao');
 
 const { createLazyRouter } = require('./boot/lazyService');
 
@@ -224,30 +303,31 @@ app.use('/api', apiAuthLicencaGate);
 app.use('/api/licenca', licencaRoutes);
 
 app.use('/api/produtos/importacao-inicial', verificarToken, importacaoInicialProdutosRoutes);
-app.use('/api/produtos', verificarToken, produtosRoutes);
-app.use('/api/search', verificarToken, searchRoutes);
-app.use('/api/intelligence', verificarToken, intelligenceRoutes);
-app.use('/api/agent', verificarToken, agentRoutes);
+app.use('/api/produtos', verificarToken, exigirRecurso('produtos'), produtosRoutes);
+app.use('/api/search', verificarToken, exigirQualquerRecurso(['enterpriseSearch', 'knowledgeCenter']), searchRoutes);
+app.use('/api/intelligence', verificarToken, exigirRecurso('cipInsights'), intelligenceRoutes);
+app.use('/api/agent', verificarToken, exigirRecurso('cdsCopiloto'), agentRoutes);
 app.use('/api/plugins', verificarToken, pluginsRoutes);
 app.use('/api/business-monitor', verificarToken, businessMonitorRoutes);
-app.use('/api/clientes', verificarToken, clientesRoutes);
-app.use('/api/compras', verificarToken, comprasRoutes);
-app.use('/api/miip', verificarToken, miipRoutes);
-app.use('/api/categorias', verificarToken, categoriasRoutes);
-app.use('/api/subcategorias', verificarToken, subcategoriasRoutes);
-app.use('/api/marcas', verificarToken, marcasRoutes);
+app.use('/api/clientes', verificarToken, exigirRecurso('clientes'), clientesRoutes);
+app.use('/api/compras', verificarToken, exigirRecurso('compras'), comprasRoutes);
+app.use('/api/miip', verificarToken, exigirRecurso('mibAnalytics'), miipRoutes);
+app.use('/api/categorias', verificarToken, exigirRecurso('categorias'), categoriasRoutes);
+app.use('/api/subcategorias', verificarToken, exigirRecurso('categorias'), subcategoriasRoutes);
+app.use('/api/marcas', verificarToken, exigirRecurso('categorias'), marcasRoutes);
 app.use('/api/empresas', verificarToken, empresasRoutes);
 app.use('/api/atendimentos', verificarToken, require('./rotas/atendimentos'));
 app.use('/api/pdv-universal', verificarToken, require('./rotas/pdv-universal'));
-app.use('/api/estoque', verificarToken, require('./rotas/estoque'));
+app.use('/api/estoque', verificarToken, exigirRecurso('contagemEstoque'), require('./rotas/estoque'));
 // Sprint 1 — rotas de entrega montadas antes das rotas genéricas de vendas
 app.use('/api/vendas', verificarToken, validarTerminalMobile, entregasRoutes);
 app.use('/api/vendas', verificarToken, validarTerminalMobile, vendasRoutes);
+app.use('/api/origens-venda', verificarToken, require('./rotas/origens_venda'));
 app.use('/api/faturamento', verificarToken, exigirRecurso('faturamento'), faturamentoRoutes);
-app.use('/api/central-faturamento', verificarToken, exigirRecurso('nfe'), centralFaturamentoRoutes);
+app.use('/api/central-faturamento', verificarToken, exigirRecurso('centralFaturamento'), centralFaturamentoRoutes);
 app.use('/api/pedidos', verificarToken, exigirRecurso('pedidos'), pedidosRoutes);
-app.use('/api/mesas', verificarToken, exigirRecurso('pedidos'), mesasRoutes);
-app.use('/api/cozinha', verificarToken, exigirRecurso('pedidos'), cozinhaRoutes);
+app.use('/api/mesas', verificarToken, exigirRecurso('mesas'), mesasRoutes);
+app.use('/api/cozinha', verificarToken, exigirRecurso('cozinhaKds'), cozinhaRoutes);
 
 // Sprint 3.9 — PDV só existe se módulo licenciado (princípio da invisibilidade)
 const { responderModuloNaoLicenciado } = require('./middleware/errosLicenciamento');
@@ -257,25 +337,26 @@ app.get(['/pdv', '/pdv/'], verificarToken, (req, res) => {
   }
   res.sendFile(path.join(frontendRoot, 'pdv/index.html'));
 });
-app.use('/api/dashboard', dashboardRoutes);
-app.use('/api/mis', verificarToken, misRoutes);
-app.use('/api/bancario', verificarToken, bancarioRoutes());
-app.use('/api/financeiro', verificarToken, financeiroRoutes);
-app.use('/api/condicoes-pagamento', verificarToken, condicoesPagamentoRoutes);
-app.use('/api/mie', verificarToken, require('./rotas/mie'));
-app.use('/api/contas-receber', verificarToken, contasReceberRoutes);
-app.use('/api/contas-pagar', verificarToken, contasPagarRoutes);
+app.use('/api/dashboard', verificarToken, exigirRecurso('dashboard'), dashboardRoutes);
+app.use('/api/mis', verificarToken, exigirRecurso('mis'), misRoutes);
+app.use('/api/financeiro', verificarToken, exigirRecurso('financeiro'), financeiroRoutes);
+app.use('/api/bancario', verificarToken, exigirRecurso('contasBancarias'), bancarioRoutes());
+app.use('/api/condicoes-pagamento', verificarToken, exigirRecurso('compras'), condicoesPagamentoRoutes);
+app.use('/api/mie', verificarToken, exigirQualquerRecurso(['compras', 'produtos']), require('./rotas/mie'));
+app.use('/api/contas-receber', verificarToken, exigirRecurso('financeiro'), contasReceberRoutes);
+app.use('/api/contas-pagar', verificarToken, exigirRecurso('financeiro'), contasPagarRoutes);
 app.use('/api/configuracoes', verificarToken, configuracoesRoutes);
 app.use('/api/configuracao-rede', verificarToken, configuracaoRedeRoutes);
-app.use('/api/configuracoes-avancadas', verificarToken, configuracoesAvancadasRoutes);
+app.use('/api/configuracoes-avancadas', verificarToken, exigirRecurso('configuracoesAvancadas'), configuracoesAvancadasRoutes);
 app.use('/api/plataforma', verificarToken, plataformaRoutes);
-// RC12.2 — summary autenticado via gate; POST /rum público (observe-only)
-app.use('/api/observabilidade', observabilidadeRoutes);
+// RC12.2 — POST /rum público (observe-only); demais rotas autenticadas + recurso
+app.post('/api/observabilidade/rum', observabilidadeRoutes.postRum);
+app.use('/api/observabilidade', verificarToken, exigirRecurso('observabilidade'), observabilidadeRoutes);
 app.use('/api/fiscal', verificarToken, exigirRecurso('fiscal'), fiscalRoutes);
 app.use('/api/nfe', verificarToken, exigirRecurso('nfe'), nfeRoutes);
-app.use('/api/fornecedores', verificarToken, fornecedoresRoutes);
+app.use('/api/fornecedores', verificarToken, exigirRecurso('fornecedores'), fornecedoresRoutes);
 app.use('/api/impressao', verificarToken, impressaoRoutes);
-app.use('/api/caixa', verificarToken, validarTerminalMobile, caixaRoutes);
+app.use('/api/caixa', verificarToken, validarTerminalMobile, exigirRecurso('caixa'), caixaRoutes);
 app.use('/api/caixas', verificarToken, exigirRecurso('multiCaixa'), caixasRoutes);
 app.get('/api/terminais/auto', terminaisRoutes.registrarTerminalAuto);
 app.get('/api/terminais/auto/offline', terminaisRoutes.registrarTerminalOffline);
@@ -296,17 +377,17 @@ app.use('/api/backup', verificarToken, backupRoutes);
 app.use('/api/tef', verificarToken, tefRoutes);
 app.use('/api/pix', verificarToken, pixRoutes);
 app.use('/api/alertas', verificarToken, alertasRoutes);
-app.use('/api/auditoria', verificarToken, auditoriaRoutes);
+app.use('/api/auditoria', verificarToken, exigirRecurso('auditoria'), auditoriaRoutes);
 app.use('/api/dfe', verificarToken, exigirRecurso('fiscal'), dfeRoutes);
-app.use('/api/dfe-auditoria', verificarToken, exigirRecurso('fiscal'), dfeAuditoriaRoutes);
-app.use('/api/central-entradas', verificarToken, exigirRecurso('fiscal'), centralEntradasRoutes);
-app.use('/api/monitoring', verificarToken, monitoringRoutes);
-app.use('/api/equipamentos', verificarToken, equipamentosRoutes);
-app.use('/api/central-equipamentos', verificarToken, centralEquipamentosRoutes);
-app.use('/api/monitoramento-equipamentos', verificarToken, require('./rotas/monitoramento-equipamentos'));
-app.use('/api/integracao-equipamentos', verificarToken, require('./rotas/integracao-equipamentos'));
-app.use('/api/laboratorio-equipamentos', verificarToken, laboratorioEquipamentosRoutes);
-app.use('/api/engenharia-reversa', verificarToken, engenhariaReversaRoutes);
+app.use('/api/dfe-auditoria', verificarToken, exigirRecurso('dfeAuditoria'), dfeAuditoriaRoutes);
+app.use('/api/central-entradas', verificarToken, exigirRecurso('centralEntradas'), centralEntradasRoutes);
+app.use('/api/monitoring', verificarToken, exigirRecurso('monitoring'), monitoringRoutes);
+app.use('/api/equipamentos', verificarToken, exigirRecurso('centralEquipamentos'), equipamentosRoutes);
+app.use('/api/central-equipamentos', verificarToken, exigirRecurso('centralEquipamentos'), centralEquipamentosRoutes);
+app.use('/api/monitoramento-equipamentos', verificarToken, exigirRecurso('centralEquipamentos'), require('./rotas/monitoramento-equipamentos'));
+app.use('/api/integracao-equipamentos', verificarToken, exigirRecurso('centralEquipamentos'), require('./rotas/integracao-equipamentos'));
+app.use('/api/laboratorio-equipamentos', verificarToken, exigirRecurso('laboratorioEquipamentos'), laboratorioEquipamentosRoutes);
+app.use('/api/engenharia-reversa', verificarToken, exigirRecurso('laboratorioEquipamentos'), engenhariaReversaRoutes);
 
 // Rota principal — redireciona para o ERP modular
 app.get('/', verificarToken, (req, res) => {
@@ -443,7 +524,14 @@ async function iniciarServicosBackgroundGrupoB() {
 }
 
 function registrarEncerramentoBackground() {
-    const encerrarBackground = () => {
+    const encerrarBackground = async () => {
+        try {
+            const licencaService = require('./services/licencaService');
+            await licencaService.registrarExecucao({ force: true });
+            await licencaService.recuperarRegistroExecucaoPendente();
+        } catch (erroLicenca) {
+            console.error('[LICENCA] Falha ao persistir execução no encerramento:', erroLicenca && erroLicenca.message ? erroLicenca.message : erroLicenca);
+        }
         try {
             const centralSyncBackground = require('./motores/central-entradas/services/CentralSyncBackgroundService');
             centralSyncBackground.parar();
@@ -473,6 +561,26 @@ db.whenReady(async (readyErr) => {
     }
 
     bootLog('DATABASE READY');
+
+    // Diagnóstico de migrations versionadas — somente leitura, nunca aplica DDL.
+    // Divergências são reportadas; a aplicação exige runner explícito + autorização.
+    try {
+        const Migracoes = require('./migrations/runner');
+        Migracoes.verificarCompatibilidade(db)
+            .then((rel) => {
+                if (!rel.ok) {
+                    console.warn('[MIGRATIONS] schema divergente do manifesto:', JSON.stringify(rel.resumo));
+                    bootLog('MIGRATIONS DIVERGENTES', rel.resumo);
+                } else {
+                    console.log(`[MIGRATIONS] schema versionado OK (${rel.resumo.aplicadas} aplicadas, ${rel.resumo.nao_registradas.length} baseline pendente)`);
+                }
+            })
+            .catch((errMig) => {
+                console.warn('[MIGRATIONS] verificação indisponível:', errMig && errMig.message ? errMig.message : errMig);
+            });
+    } catch (errMigRequire) {
+        console.warn('[MIGRATIONS] runner indisponível:', errMigRequire && errMigRequire.message ? errMigRequire.message : errMigRequire);
+    }
 
     // Leve / gate de produto — mantido antes do listen (não bloqueia de forma relevante)
     try {

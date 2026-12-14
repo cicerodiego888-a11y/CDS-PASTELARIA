@@ -31,6 +31,15 @@ html, body { overflow-x: hidden; }
   color: #6b4b00;
 }
 
+.mm-aviso-pagamento {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: #fff4d6;
+  color: #6b4b00;
+  font-size: 0.92rem;
+}
+
 .mm-sucesso {
   margin: 0 0 12px;
   padding: 12px;

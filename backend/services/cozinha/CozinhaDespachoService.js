@@ -22,6 +22,10 @@ const {
   classificarTipoItem,
   classificarItemCozinha
 } = require('./cozinhaClassificacaoItem');
+const {
+  normalizarSetorDestinoCadastro,
+  setorDoTipoItem
+} = require('./cozinhaSetores');
 const CozinhaImpressaoFila = require('./CozinhaImpressaoFilaService');
 const CozinhaComandaSnapshot = require('./CozinhaComandaSnapshotService');
 
@@ -434,6 +438,9 @@ async function despacharLote(entrada = {}, opts = {}) {
       const colPermPers = nomesProd.has('permite_personalizacao_ingredientes')
         ? 'COALESCE(pr.permite_personalizacao_ingredientes, 0)'
         : '0';
+      const colSetorDestino = nomesProd.has('setor_destino')
+        ? 'pr.setor_destino'
+        : 'NULL';
       const item = await get(db, `
         SELECT
           i.*,
@@ -443,7 +450,8 @@ async function despacharLote(entrada = {}, opts = {}) {
           ${colTipoOp} AS tipo_operacional,
           ${colComerc} AS comercializavel,
           ${colFichaFlag} AS utiliza_ficha_tecnica,
-          ${colPermPers} AS permite_personalizacao_ingredientes
+          ${colPermPers} AS permite_personalizacao_ingredientes,
+          ${colSetorDestino} AS setor_destino_cadastro
           ${temCategorias ? ', c.nome AS categoria_nome' : ', NULL AS categoria_nome'}
         FROM pedidos_itens i
         LEFT JOIN produtos pr ON pr.id = i.produto_id
@@ -528,10 +536,21 @@ async function despacharLote(entrada = {}, opts = {}) {
       item.qtd_ingredientes_pedido = ingredientes.length;
 
       const classif = classificarItemCozinha(item);
+      let setorDestinoSnapshot = null;
+      try {
+        setorDestinoSnapshot = normalizarSetorDestinoCadastro(item.setor_destino_cadastro);
+      } catch (_) {
+        setorDestinoSnapshot = null;
+      }
+      if (!setorDestinoSnapshot) {
+        const herdado = setorDoTipoItem(classif.tipo);
+        setorDestinoSnapshot = herdado || 'NENHUM';
+      }
       detalhesPorItem.push({
         linha,
         item,
         tipo_item: classif.tipo,
+        setor_destino: setorDestinoSnapshot,
         classificacao_motivo: classif.motivo,
         ingredientes
       });
@@ -575,31 +594,60 @@ async function despacharLote(entrada = {}, opts = {}) {
     ]);
     const rodadaId = insRodada.lastID;
 
+    const colsItens = await all(db, `PRAGMA table_info(cozinha_itens)`);
+    const temSetorDestinoItem = (colsItens || []).some((c) => String(c.name) === 'setor_destino');
+
     for (const det of detalhesPorItem) {
-      const { linha, item, tipo_item, ingredientes } = det;
-      const insItem = await run(db, `
-        INSERT INTO cozinha_itens (
-          empresa_id, unidade_id, rodada_id, comanda_id, pedido_id, pedido_item_id,
+      const { linha, item, tipo_item, setor_destino, ingredientes } = det;
+      const colunasInsert = temSetorDestinoItem
+        ? `empresa_id, unidade_id, rodada_id, comanda_id, pedido_id, pedido_item_id,
+          sequencia_global, tipo_item, tipo_lancamento,
+          qty_solicitada_millis, qty_preparada_millis, qty_cancelada_millis,
+          estado_preparacao, produto_id, produto_nome_snapshot, setor_destino, observacoes_snapshot,
+          updated_at, turno_id`
+        : `empresa_id, unidade_id, rodada_id, comanda_id, pedido_id, pedido_item_id,
           sequencia_global, tipo_item, tipo_lancamento,
           qty_solicitada_millis, qty_preparada_millis, qty_cancelada_millis,
           estado_preparacao, produto_id, produto_nome_snapshot, observacoes_snapshot,
-          updated_at, turno_id
-        ) VALUES (
-          ?, ?, ?, ?, ?, ?,
+          updated_at, turno_id`;
+      const placeholders = temSetorDestinoItem
+        ? `?, ?, ?, ?, ?, ?,
+          ?, ?, 'ORIGINAL',
+          ?, 0, 0,
+          'AGUARDANDO', ?, ?, ?, ?,
+          datetime('now'), ?`
+        : `?, ?, ?, ?, ?, ?,
           ?, ?, 'ORIGINAL',
           ?, 0, 0,
           'AGUARDANDO', ?, ?, ?,
-          datetime('now'), ?
+          datetime('now'), ?`;
+      const paramsInsert = temSetorDestinoItem
+        ? [
+          empresaId, unidadeId, rodadaId, linha.comanda_id, linha.pedido_id, linha.pedido_item_id,
+          sequenciaGlobal, tipo_item,
+          linha.qty_solicitada_millis,
+          item.produto_id || null,
+          item.produto_nome_snapshot || item.produto_nome || null,
+          setor_destino,
+          item.observacao || item.observacoes || null,
+          turnoId
+        ]
+        : [
+          empresaId, unidadeId, rodadaId, linha.comanda_id, linha.pedido_id, linha.pedido_item_id,
+          sequenciaGlobal, tipo_item,
+          linha.qty_solicitada_millis,
+          item.produto_id || null,
+          item.produto_nome_snapshot || item.produto_nome || null,
+          item.observacao || item.observacoes || null,
+          turnoId
+        ];
+      const insItem = await run(db, `
+        INSERT INTO cozinha_itens (
+          ${colunasInsert}
+        ) VALUES (
+          ${placeholders}
         )
-      `, [
-        empresaId, unidadeId, rodadaId, linha.comanda_id, linha.pedido_id, linha.pedido_item_id,
-        sequenciaGlobal, tipo_item,
-        linha.qty_solicitada_millis,
-        item.produto_id || null,
-        item.produto_nome_snapshot || item.produto_nome || null,
-        item.observacao || item.observacoes || null,
-        turnoId
-      ]);
+      `, paramsInsert);
 
       for (const ing of ingredientes) {
         await run(db, `
@@ -626,6 +674,7 @@ async function despacharLote(entrada = {}, opts = {}) {
         pedido_item_id: linha.pedido_item_id,
         comanda_id: linha.comanda_id,
         tipo_item,
+        setor_destino,
         qty_solicitada: milessimosParaDecimalString(linha.qty_solicitada_millis),
         estado_preparacao: 'AGUARDANDO',
         produto_nome_snapshot: item.produto_nome_snapshot || item.produto_nome || null

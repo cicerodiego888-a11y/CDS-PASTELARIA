@@ -220,6 +220,28 @@ router.get('/aberto', anexarEmpresaCaixa, (req, res) => {
   });
 });
 
+// Sprint 02 — contexto de caixa individual do funcionário na empresa ativa.
+// Resolve automaticamente a sessão do PRÓPRIO usuário (empresa + unidade/terminal
+// + operador). Nunca devolve caixa de outro funcionário.
+router.get('/contexto', verificarToken, anexarEmpresaCaixa, async (req, res) => {
+  try {
+    const CaixaSessaoIndividualService = require('../services/caixa/CaixaSessaoIndividualService');
+    const ctx = await CaixaSessaoIndividualService.resolverContextoCaixaFuncionario({
+      db,
+      usuario: req.user,
+      empresaId: req.empresaId,
+      terminalId: obterTerminalId(req)
+    });
+    res.json(ctx);
+  } catch (err) {
+    const status = err && err.statusCode ? err.statusCode : 500;
+    res.status(status).json({
+      error: err && err.message ? err.message : 'Erro ao resolver contexto de caixa.',
+      code: err && err.code ? err.code : 'CAIXA_CONTEXTO_ERRO'
+    });
+  }
+});
+
 router.get('/saldo-inicial-sugerido', anexarEmpresaCaixa, (req, res) => {
   const terminalId = obterTerminalId(req);
   const empresaId = req.empresaId;
@@ -626,15 +648,49 @@ router.post('/suprimento', verificarToken, anexarEmpresaCaixa, validarCaixaAbert
   );
 });
 
-router.post('/fechar', verificarToken, anexarEmpresaCaixa, validarCaixaAberto, exigirPermissaoOuSenhaAdmin('fechar_caixa'), (req, res) => {
+// Sprint 03 — fechamento individual: marca a rota como apta a fechar caixa de
+// terceiros SOMENTE com permissão específica 'fechar_caixa_terceiros' na empresa
+// (validada em validarCaixaAberto; admin genérico não autoriza).
+const permitirFechamentoTerceiro = (req, res, next) => {
+  req.permitirFechamentoTerceiro = true;
+  next();
+};
+
+router.post('/fechar', verificarToken, anexarEmpresaCaixa, permitirFechamentoTerceiro, validarCaixaAberto, exigirPermissaoOuSenhaAdmin('fechar_caixa'), async (req, res) => {
   const valorInformado = n(req.body.valor_informado);
   const observacao = req.body.observacao || '';
+  const excepcional = req.body.excepcional === true || req.body.excepcional === 1 || req.body.excepcional === '1';
   const operadorId = req.user?.id || null;
   const operadorNome = req.user?.nome || req.user?.username || 'Desconhecido';
   const terminalId = obterTerminalId(req);
   const empresaId = req.empresaId;
-  obterSessaoAberta(terminalId, empresaId, (errSess, sessao) => {
+
+  // Sprint 03 — autorização de fechamento (próprio × terceiro × excepcional)
+  // e justificativa de divergência/excepcional são validadas antes de abrir
+  // a transação. A posse da sessão já foi garantida por validarCaixaAberto.
+  const FechamentoIndividual = require('../services/caixa/CaixaFechamentoIndividualService');
+  try {
+    await FechamentoIndividual.autorizarFechamentoCaixa({
+      usuario: req.user,
+      sessao: req.caixaSessao,
+      empresaId,
+      db,
+      excepcional
+    });
+  } catch (authErr) {
+    const st = authErr && authErr.statusCode ? authErr.statusCode : 403;
+    return res.status(st).json({
+      error: authErr && authErr.message ? authErr.message : 'Fechamento não autorizado.',
+      code: authErr && authErr.code ? authErr.code : 'FECHAR_CAIXA_NEGADO',
+      empresa_id: empresaId
+    });
+  }
+  const sessaoPrevia = req.caixaSessao;
+  obterSessaoAberta(terminalId, empresaId, (errSess, sessaoEncontrada) => {
       if (errSess) return res.status(500).json({ error: errSess.message });
+      // Sprint 03 — usa a sessão já validada por validarCaixaAberto (posse/
+      // terceiro verificada); nunca re-resolve por "última do terminal".
+      const sessao = sessaoPrevia || sessaoEncontrada;
       if (!sessao) return res.status(400).json({ error: terminalId ? 'Nenhuma sessão de caixa aberta para este terminal.' : 'Nenhuma sessão de caixa aberta.' });
 
       try {
@@ -669,11 +725,25 @@ router.post('/fechar', verificarToken, anexarEmpresaCaixa, validarCaixaAberto, e
               if (calcErr) return res.status(400).json({ error: calcErr.message });
 
               const diferenca = n(detalhes.diferenca);
+              // Sprint 03 — divergência e fechamento excepcional exigem
+              // justificativa; registrado como divergência, nunca como ajuste.
+              try {
+                FechamentoIndividual.exigirJustificativaDivergencia(diferenca, observacao, { excepcional });
+              } catch (justErr) {
+                return res.status(justErr.statusCode || 400).json({
+                  error: justErr.message,
+                  code: justErr.code || 'JUSTIFICATIVA_OBRIGATORIA'
+                });
+              }
               const consolidacao = detalhes.consolidacao || null;
               const fechadoEm = agoraLocalBrasil();
               if (consolidacao) {
                 consolidacao.fechamento = consolidacao.fechamento || {};
                 consolidacao.fechamento.em = fechadoEm;
+                consolidacao.fechamento.executor_id = operadorId;
+                consolidacao.fechamento.operador_proprietario_id = sessao.operador_id != null ? Number(sessao.operador_id) : null;
+                consolidacao.fechamento.terceiro = req.caixaSessaoTerceiro === true;
+                consolidacao.fechamento.excepcional = excepcional === true;
                 consolidacao.periodo = consolidacao.periodo || {};
                 consolidacao.periodo.fechado_em = fechadoEm;
                 consolidacao.operador = {
@@ -707,6 +777,21 @@ router.post('/fechar', verificarToken, anexarEmpresaCaixa, validarCaixaAberto, e
               db.serialize(() => {
                 db.run('BEGIN IMMEDIATE');
 
+                // Sprint 03 — idempotência dentro da transação: requisição
+                // duplicada não gera segundo fechamento.
+                db.get(`SELECT id FROM caixa_fechamentos WHERE sessao_id = ? LIMIT 1`, [sessao.id], (dupErr, dup) => {
+                  if (dupErr) {
+                    db.run('ROLLBACK');
+                    return res.status(500).json({ error: dupErr.message });
+                  }
+                  if (dup) {
+                    db.run('ROLLBACK');
+                    return res.status(400).json({ error: 'Esta sessão de caixa já foi fechada. Use REIMPRESSÃO se necessário reimprimir.' });
+                  }
+                  prosseguirFechamento();
+                });
+
+                function prosseguirFechamento() {
                 db.run(`
                   UPDATE caixa SET
                     status = 'fechado',
@@ -836,6 +921,9 @@ router.post('/fechar', verificarToken, anexarEmpresaCaixa, validarCaixaAberto, e
                           observacao,
                           sessao_id: sessao.id,
                           empresa_id: empresaId,
+                          fechamento_terceiro: req.caixaSessaoTerceiro === true,
+                          fechamento_excepcional: excepcional === true,
+                          operador_proprietario_id: sessao.operador_id != null ? Number(sessao.operador_id) : null,
                           sessoes_encerradas: this.changes,
                           total_recebido: detalhes.total_vendido,
                           entregas_pendentes: detalhes.entregas_pendentes || 0
@@ -903,6 +991,7 @@ router.post('/fechar', verificarToken, anexarEmpresaCaixa, validarCaixaAberto, e
                     });
                   });
                 });
+                }
               });
             });
           });
@@ -1104,6 +1193,48 @@ router.post('/:caixa_id/reimprimir', verificarToken, anexarEmpresaCaixa, (req, r
       });
     });
   });
+});
+
+// Sprint 04 — consulta de sessões de caixa abertas na empresa.
+// Sessões do próprio funcionário sempre visíveis; sessões de terceiros
+// exigem 'consultar_caixa_terceiros' explícita na empresa (sem bypass admin).
+// A consulta NÃO concede autorização de fechamento.
+router.get('/sessoes-abertas', verificarToken, anexarEmpresaCaixa, async (req, res) => {
+  try {
+    const FechamentoIndividual = require('../services/caixa/CaixaFechamentoIndividualService');
+    const uid = req.user && (req.user.id != null ? req.user.id : req.user.usuario_id);
+    const empresaId = req.empresaId;
+    let podeTerceiros = false;
+    try {
+      await FechamentoIndividual.autorizarConsultaCaixaTerceiros({
+        usuario: req.user, empresaId, db
+      });
+      podeTerceiros = true;
+    } catch (_negado) { /* sem permissão: só as próprias */ }
+
+    const filtro = podeTerceiros ? '' : ' AND s.operador_id = ?';
+    const params = podeTerceiros ? [empresaId] : [empresaId, uid];
+    const sessoes = await new Promise((resolve, reject) => {
+      db.all(`
+        SELECT s.id, s.operador_id, s.terminal_id, s.empresa_id, s.caixa_id,
+               s.caixa_turno_id, s.valor_abertura, s.aberto_em, s.status,
+               u.nome AS operador_nome, u.username AS operador_username
+        FROM caixa_sessoes s
+        LEFT JOIN usuarios u ON u.id = s.operador_id
+        WHERE s.status = 'aberto' AND s.empresa_id = ?${filtro}
+        ORDER BY s.id DESC
+      `, params, (err, rows) => (err ? reject(err) : resolve(rows || [])));
+    });
+
+    res.json({
+      empresa_id: empresaId,
+      consultado_por: uid,
+      pode_consultar_terceiros: podeTerceiros,
+      sessoes
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message || 'Erro ao listar sessões de caixa.' });
+  }
 });
 
 router.get('/sessoes/:sessao_id', anexarEmpresaCaixa, (req, res) => {

@@ -644,9 +644,19 @@
     return false;
   }
 
-  function iniciar() {
+  async function iniciar() {
     if (!root.document || !$('mc-app')) return;
     if (!exigirSessao()) return;
+    if (typeof root.carregarSessaoVerificada === 'function') {
+      const usuarioVerificado = await root.carregarSessaoVerificada();
+      if (!usuarioVerificado) {
+        root.location.replace('/login?next=/mobile-contagem');
+        return;
+      }
+    } else {
+      root.location.replace('/login?next=/mobile-contagem');
+      return;
+    }
     const emp = $('mc-empresa');
     if (emp) emp.textContent = empresaLabel();
     const op = $('mc-operador');

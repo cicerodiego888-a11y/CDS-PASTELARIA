@@ -293,65 +293,268 @@
     return itens;
   }
 
-  function DashboardHealth(itens) {
-    const root = document.getElementById('ccHealthGrid');
-    if (!root) return;
+  const COZINHA_CHART_MAX = 20;
+  let _cozinhaChart = null;
+  const _cozinhaSerie = {
+    labels: [],
+    preparo: [],
+    espera: [],
+    fila: []
+  };
 
-    root.innerHTML = itens.map((item) => `
-      <div class="cc-health">
-        <div class="cc-health__left">
-          <i class="fas ${esc(item.icon)}"></i>
-          <span>${esc(item.label)}</span>
-        </div>
-        <span class="cc-health__badge" data-tone="${esc(item.tone)}">
-          <span class="cc-health__dot"></span>
-          ${esc(item.status)}
-        </span>
-      </div>
-    `).join('');
+  function formatarMinutosCozinha(valor) {
+    if (valor == null || !Number.isFinite(Number(valor))) return '—';
+    const n = Number(valor);
+    return `${n.toLocaleString('pt-BR', { minimumFractionDigits: 0, maximumFractionDigits: 1 })} min`;
   }
 
-  function montarSaude(data) {
-    const eq = data.equipamentos || {};
-    const alerts = data.alerts || {};
-    const sync = data.sincronizacoes || {};
-    const fiscalOk = fiscalPermitido();
-    const eqOk = Number(eq.offline || 0) === 0;
-    const backupOk = !alerts.backup_atrasado;
-    const syncOk = Number(sync.erros || 0) === 0;
+  function montarStatusCozinhaTempos(metricas) {
+    if (!metricas || metricas.disponivel === false) {
+      return { tone: 'muted', status: 'Off', titulo: 'Cozinha indisponível' };
+    }
+    if (metricas.estado === 'FECHADA') {
+      return { tone: 'muted', status: 'Fechada', titulo: 'Turno fechado' };
+    }
+    if (Number(metricas.atrasados || 0) > 0 || metricas.tom === 'warn') {
+      return {
+        tone: 'warn',
+        status: Number(metricas.atrasados || 0) > 0
+          ? `${Number(metricas.atrasados)} atraso(s)`
+          : 'Atenção',
+        titulo: 'Cozinha acima da meta'
+      };
+    }
+    return { tone: 'ok', status: 'No ritmo', titulo: 'Cozinha no ritmo' };
+  }
 
-    return [
-      fiscalOk && {
-        label: 'MIIP',
-        icon: 'fa-brain',
-        tone: 'ok',
-        status: 'OK'
-      },
-      fiscalOk && {
-        label: 'Central',
-        icon: 'fa-inbox',
-        tone: 'ok',
-        status: 'OK'
-      },
-      fiscalOk && {
-        label: 'Fiscal',
-        icon: 'fa-file-invoice',
-        tone: 'ok',
-        status: 'OK'
-      },
-      {
-        label: 'Equipamentos',
-        icon: 'fa-desktop',
-        tone: eqOk && syncOk ? 'ok' : 'danger',
-        status: eqOk && syncOk ? 'OK' : 'Atenção'
-      },
-      {
-        label: 'Backup',
-        icon: 'fa-database',
-        tone: backupOk ? 'ok' : 'danger',
-        status: backupOk ? 'OK' : 'Atrasado'
+  function empurrarAmostraCozinha(metricas) {
+    if (!metricas || metricas.disponivel === false) return;
+    const agora = new Date();
+    const label = agora.toLocaleTimeString('pt-BR', {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false
+    });
+    const aberta = metricas.estado === 'ABERTA';
+    _cozinhaSerie.labels.push(label);
+    _cozinhaSerie.preparo.push(aberta && metricas.preparo_medio_minutos != null
+      ? Number(metricas.preparo_medio_minutos)
+      : null);
+    _cozinhaSerie.espera.push(aberta && metricas.espera_media_minutos != null
+      ? Number(metricas.espera_media_minutos)
+      : null);
+    _cozinhaSerie.fila.push(aberta
+      ? Number(metricas.em_preparacao || 0) + Number(metricas.aguardando || 0)
+      : 0);
+    while (_cozinhaSerie.labels.length > COZINHA_CHART_MAX) {
+      _cozinhaSerie.labels.shift();
+      _cozinhaSerie.preparo.shift();
+      _cozinhaSerie.espera.shift();
+      _cozinhaSerie.fila.shift();
+    }
+  }
+
+  function destruirGraficoCozinha() {
+    if (_cozinhaChart && typeof _cozinhaChart.destroy === 'function') {
+      _cozinhaChart.destroy();
+    }
+    _cozinhaChart = null;
+  }
+
+  function DashboardCozinhaGrafico(metricas) {
+    const canvas = document.getElementById('ccCozinhaChart');
+    if (!canvas) return;
+    empurrarAmostraCozinha(metricas);
+
+    const ChartLib = global.Chart;
+    if (!ChartLib) {
+      const wrap = canvas.parentElement;
+      if (wrap && !wrap.querySelector('.cc-cozinha-chart__vazio')) {
+        const msg = document.createElement('div');
+        msg.className = 'cc-cozinha-chart__vazio';
+        msg.textContent = 'Gráfico indisponível (Chart.js).';
+        wrap.appendChild(msg);
       }
-    ].filter(Boolean);
+      return;
+    }
+
+    const dados = {
+      labels: _cozinhaSerie.labels.slice(),
+      datasets: [
+        {
+          label: 'Preparo (min)',
+          data: _cozinhaSerie.preparo.slice(),
+          borderColor: '#1d4ed8',
+          backgroundColor: 'rgba(29, 78, 216, 0.12)',
+          tension: 0.35,
+          spanGaps: true,
+          yAxisID: 'y'
+        },
+        {
+          label: 'Espera (min)',
+          data: _cozinhaSerie.espera.slice(),
+          borderColor: '#b8860b',
+          backgroundColor: 'rgba(184, 134, 11, 0.10)',
+          tension: 0.35,
+          spanGaps: true,
+          yAxisID: 'y'
+        },
+        {
+          label: 'Fila (itens)',
+          data: _cozinhaSerie.fila.slice(),
+          borderColor: '#0f766e',
+          backgroundColor: 'rgba(15, 118, 110, 0.10)',
+          tension: 0.35,
+          yAxisID: 'y1'
+        }
+      ]
+    };
+
+    if (_cozinhaChart) {
+      _cozinhaChart.data.labels = dados.labels;
+      _cozinhaChart.data.datasets[0].data = dados.datasets[0].data;
+      _cozinhaChart.data.datasets[1].data = dados.datasets[1].data;
+      _cozinhaChart.data.datasets[2].data = dados.datasets[2].data;
+      _cozinhaChart.update('none');
+      return;
+    }
+
+    _cozinhaChart = new ChartLib(canvas, {
+      type: 'line',
+      data: dados,
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: false,
+        interaction: { mode: 'index', intersect: false },
+        plugins: {
+          legend: {
+            position: 'bottom',
+            labels: { boxWidth: 10, font: { size: 10 } }
+          }
+        },
+        scales: {
+          x: {
+            ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: 6, font: { size: 9 } },
+            grid: { display: false }
+          },
+          y: {
+            type: 'linear',
+            position: 'left',
+            title: { display: true, text: 'min', font: { size: 10 } },
+            beginAtZero: true,
+            ticks: { font: { size: 9 } }
+          },
+          y1: {
+            type: 'linear',
+            position: 'right',
+            title: { display: true, text: 'itens', font: { size: 10 } },
+            beginAtZero: true,
+            grid: { drawOnChartArea: false },
+            ticks: { precision: 0, font: { size: 9 } }
+          }
+        }
+      }
+    });
+  }
+
+  function htmlSetorFila(nome, icon, dados, aberta) {
+    const aguardando = aberta ? Number((dados && dados.aguardando) || 0) : null;
+    const preparo = aberta ? Number((dados && dados.em_preparacao) || 0) : null;
+    const prontos = aberta ? Number((dados && dados.prontos_aguardando) || 0) : null;
+    const fila = (aguardando || 0) + (preparo || 0) + (prontos || 0);
+    const tone = !aberta ? 'muted' : (fila > 0 ? 'warn' : 'ok');
+    const pill = !aberta ? '—' : (fila > 0 ? `${fila} na fila` : 'Livre');
+    const cls = nome === 'BAR' ? 'cc-cozinha-setor cc-cozinha-setor--bar' : 'cc-cozinha-setor';
+    return `
+      <div class="${cls}">
+        <div class="cc-cozinha-setor__head">
+          <span><i class="fas ${esc(icon)}"></i>${esc(nome)}</span>
+          <span class="cc-cozinha-setor__pill" data-tone="${esc(tone)}">${esc(pill)}</span>
+        </div>
+        <div class="cc-cozinha-setor__nums">
+          <div>
+            <span>Aguardando</span>
+            <strong>${aberta ? esc(String(aguardando)) : '—'}</strong>
+          </div>
+          <div>
+            <span>Em preparo</span>
+            <strong>${aberta ? esc(String(preparo)) : '—'}</strong>
+          </div>
+          <div>
+            <span>Prontos</span>
+            <strong>${aberta ? esc(String(prontos)) : '—'}</strong>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function DashboardCozinhaMetricas(metricas) {
+    const root = document.getElementById('ccCozinhaMetricas');
+    if (!root) return;
+
+    const st = montarStatusCozinhaTempos(metricas);
+    const agora = new Date();
+    const hora = horaCompletaPt(agora);
+    const aberta = !!(metricas && metricas.estado === 'ABERTA');
+    const setores = (metricas && metricas.setores) || {};
+    const prepAntigo = metricas && metricas.preparo_mais_antigo_em
+      ? metricas.preparo_mais_antigo_em
+      : null;
+    let livePreparo = '—';
+    if (prepAntigo) {
+      const inicio = Date.parse(String(prepAntigo).replace(' ', 'T'));
+      if (Number.isFinite(inicio)) {
+        livePreparo = formatarMinutosCozinha((agora.getTime() - inicio) / 60000);
+      }
+    }
+    const aguardandoTotal = Number((metricas && metricas.aguardando) || 0);
+    const statusComFila = aberta && aguardandoTotal > 0 && st.tone === 'ok'
+      ? { tone: 'warn', status: `${aguardandoTotal} aguardando`, titulo: 'Há pedidos aguardando' }
+      : st;
+
+    root.innerHTML = `
+      <div class="cc-cozinha-metricas__head">
+        <span><i class="fas fa-clock"></i> Indicadores do turno · ${esc(hora)}</span>
+        <span class="cc-cozinha-metricas__badge" data-tone="${esc(statusComFila.tone)}" title="${esc(statusComFila.titulo)}">
+          <span class="cc-health__dot"></span>${esc(statusComFila.status)}
+        </span>
+      </div>
+      <div class="cc-cozinha-metricas__grid">
+        <div class="cc-cozinha-kpi">
+          <span class="cc-cozinha-kpi__label">Preparo médio</span>
+          <strong>${esc(formatarMinutosCozinha(metricas && metricas.preparo_medio_minutos))}</strong>
+          ${metricas && metricas.meta_preparo_minutos != null
+            ? `<small>meta ${esc(formatarMinutosCozinha(metricas.meta_preparo_minutos))}</small>`
+            : ''}
+        </div>
+        <div class="cc-cozinha-kpi">
+          <span class="cc-cozinha-kpi__label">Espera média</span>
+          <strong>${esc(formatarMinutosCozinha(metricas && metricas.espera_media_minutos))}</strong>
+          ${metricas && metricas.meta_espera_minutos != null
+            ? `<small>meta ${esc(formatarMinutosCozinha(metricas.meta_espera_minutos))}</small>`
+            : ''}
+        </div>
+        <div class="cc-cozinha-kpi">
+          <span class="cc-cozinha-kpi__label">Aguardando</span>
+          <strong>${aberta ? esc(String(aguardandoTotal)) : '—'}</strong>
+          <small>cozinha + bar</small>
+        </div>
+        <div class="cc-cozinha-kpi">
+          <span class="cc-cozinha-kpi__label">Em preparo</span>
+          <strong>${aberta ? esc(String(Number(metricas.em_preparacao || 0))) : '—'}</strong>
+          <small>${prepAntigo ? `mais antigo ${esc(livePreparo)}` : 'fila ao vivo'}</small>
+        </div>
+      </div>
+      <div class="cc-cozinha-setores" id="ccCozinhaSetores">
+        ${htmlSetorFila('COZINHA', 'fa-utensils', setores.COZINHA, aberta)}
+        ${htmlSetorFila('BAR', 'fa-glass-martini-alt', setores.BAR, aberta)}
+      </div>
+    `;
+
+    DashboardCozinhaGrafico(metricas);
   }
 
   function DashboardTimeline(itens) {
@@ -534,9 +737,16 @@
 
     DashboardKPI(calcularCrescimento(data));
     DashboardAlert(alertas);
-    DashboardHealth(montarSaude(data));
+    DashboardCozinhaMetricas(data.cozinha_tempos || null);
     DashboardTimeline(montarTimeline(data));
     atualizarOperacao(data, alertas);
+  }
+
+  function atualizarCommandCenterCozinhaTempos(metricas) {
+    if (_ultimoPayload) {
+      _ultimoPayload = Object.assign({}, _ultimoPayload, { cozinha_tempos: metricas || null });
+    }
+    DashboardCozinhaMetricas(metricas || null);
   }
 
   function atualizarCommandCenterVencimentos(proximos, vencidos) {
@@ -577,11 +787,14 @@
   global.DashboardHero = DashboardHero;
   global.DashboardSection = DashboardSection;
   global.DashboardKPI = DashboardKPI;
-  global.DashboardHealth = DashboardHealth;
+  global.DashboardCozinhaMetricas = DashboardCozinhaMetricas;
+  global.DashboardCozinhaGrafico = DashboardCozinhaGrafico;
   global.DashboardAlert = DashboardAlert;
   global.DashboardTimeline = DashboardTimeline;
   global.DashboardOperationCard = DashboardOperationCard;
   global.atualizarCommandCenter = atualizarCommandCenter;
   global.atualizarCommandCenterVencimentos = atualizarCommandCenterVencimentos;
+  global.atualizarCommandCenterCozinhaTempos = atualizarCommandCenterCozinhaTempos;
+  global.destruirGraficoCozinhaDashboard = destruirGraficoCozinha;
   global.abrirModuloDashboard = abrirModuloDashboard;
 })(window);

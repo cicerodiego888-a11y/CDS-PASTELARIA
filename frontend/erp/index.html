@@ -3,8 +3,12 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-src 'self' blob: data:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'">
+    <meta name="theme-color" content="#0b5a3d">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https:; frame-src 'self' blob: data:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'">
     <title>CDS Sistemas - Plataforma Inteligente de Gestão</title>
+    <link rel="manifest" href="/erp/manifest-kds.webmanifest">
     <link rel="icon" type="image/x-icon" href="/branding/favicon.ico">
     <link href="/vendor/bootstrap/css/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" href="/vendor/fontawesome/css/all.min.css">
@@ -54,17 +58,17 @@
                         <li class="nav-group" data-nav-group="painel">
                             <div class="nav-group-label"><i class="fas fa-house" aria-hidden="true"></i><span>Painel</span></div>
                             <ul class="nav flex-column nav-group-items">
-                                <li class="nav-item">
+                                <li class="nav-item" data-recurso="dashboard">
                                     <a class="nav-link text-white active" href="#" data-page="dashboard" title="Dashboard">
                                         <i class="fas fa-chart-line" aria-hidden="true"></i><span>Dashboard</span>
                                     </a>
                                 </li>
-                                <li class="nav-item">
+                                <li class="nav-item" data-recurso="mis">
                                     <a class="nav-link text-white" href="#" data-page="mis" title="MIS">
                                         <i class="fas fa-chart-pie" aria-hidden="true"></i><span>MIS</span>
                                     </a>
                                 </li>
-                                <li class="nav-item" data-recurso="fiscal">
+                                <li class="nav-item" data-recurso="monitoring">
                                     <a class="nav-link text-white" href="#" data-page="monitoring" title="Central de Monitoramento">
                                         <i class="fas fa-chart-pie" aria-hidden="true"></i><span>Central de Monitoramento</span>
                                     </a>
@@ -96,14 +100,19 @@
                                         <i class="fas fa-clipboard-list" aria-hidden="true"></i><span>Pedidos</span>
                                     </a>
                                 </li>
-                                <li class="nav-item" data-recurso="pedidos">
+                                <li class="nav-item" data-recurso="mesas">
                                     <a class="nav-link text-white" href="#" data-page="mesas" title="Controle de Mesas">
                                         <i class="fas fa-border-all" aria-hidden="true"></i><span>Controle de Mesas</span>
                                     </a>
                                 </li>
-                                <li class="nav-item" data-recurso="pedidos">
+                                <li class="nav-item" data-recurso="cozinhaKds">
                                     <a class="nav-link text-white" href="#" data-page="cozinha-kds" title="Cozinha (KDS)">
                                         <i class="fas fa-utensils" aria-hidden="true"></i><span>Cozinha (KDS)</span>
+                                    </a>
+                                </li>
+                                <li class="nav-item" data-recurso="cozinhaKds">
+                                    <a class="nav-link text-white" href="#" data-page="bar-kds" title="Bar (KDS)">
+                                        <i class="fas fa-glass-martini-alt" aria-hidden="true"></i><span>Bar (KDS)</span>
                                     </a>
                                 </li>
                                 <li class="nav-item" data-recurso="expedicao">
@@ -111,12 +120,12 @@
                                         <i class="fas fa-dolly" aria-hidden="true"></i><span>Expedição</span>
                                     </a>
                                 </li>
-                                <li class="nav-item" data-recurso="nfe">
+                                <li class="nav-item" data-recurso="centralFaturamento">
                                     <a class="nav-link text-white" href="#" data-page="central-faturamento" title="Painel Operacional Fiscal — emissão e monitoramento NF-e">
                                         <i class="fas fa-file-invoice-dollar" aria-hidden="true"></i><span>Central de Faturamento</span>
                                     </a>
                                 </li>
-                                <li class="nav-item">
+                                <li class="nav-item" data-recurso="caixa">
                                     <a class="nav-link text-white" href="#" data-page="caixa" title="Fechamento de Caixa">
                                         <i class="fas fa-cash-register" aria-hidden="true"></i><span>Fechamento de Caixa</span>
                                     </a>
@@ -128,27 +137,27 @@
                         <li class="nav-group" data-nav-group="suprimentos">
                             <div class="nav-group-label"><i class="fas fa-boxes-stacked" aria-hidden="true"></i><span>Suprimentos</span></div>
                             <ul class="nav flex-column nav-group-items">
-                                <li class="nav-item">
+                                <li class="nav-item" data-recurso="produtos">
                                     <a class="nav-link text-white" href="#" data-page="produtos" title="Produtos">
                                         <i class="fas fa-box" aria-hidden="true"></i><span>Produtos</span>
                                     </a>
                                 </li>
-                                <li class="nav-item">
+                                <li class="nav-item" data-recurso="insumos">
                                     <a class="nav-link text-white" href="#" data-page="insumos" title="Insumos">
                                         <i class="fas fa-boxes-stacked" aria-hidden="true"></i><span>Insumos</span>
                                     </a>
                                 </li>
-                                <li class="nav-item">
+                                <li class="nav-item" data-recurso="categorias">
                                     <a class="nav-link text-white" href="#" data-page="categorias" title="Categorias">
                                         <i class="fas fa-tags" aria-hidden="true"></i><span>Categorias</span>
                                     </a>
                                 </li>
-                                <li class="nav-item">
+                                <li class="nav-item" data-recurso="compras">
                                     <a class="nav-link text-white" href="#" data-page="compras" title="Compras">
                                         <i class="fas fa-cart-plus" aria-hidden="true"></i><span>Compras</span>
                                     </a>
                                 </li>
-                                <li class="nav-item" data-recurso="fiscal">
+                                <li class="nav-item" data-recurso="centralEntradas">
                                     <a class="nav-link text-white" href="#" data-page="central-entradas" title="Central de Entradas">
                                         <i class="fas fa-inbox" aria-hidden="true"></i><span>Central de Entradas</span>
                                     </a>
@@ -160,7 +169,7 @@
                         <li class="nav-group" data-nav-group="estoque">
                             <div class="nav-group-label"><i class="fas fa-clipboard-check" aria-hidden="true"></i><span>Estoque</span></div>
                             <ul class="nav flex-column nav-group-items">
-                                <li class="nav-item">
+                                <li class="nav-item" data-recurso="contagemEstoque">
                                     <a class="nav-link text-white" href="#" data-page="contagem-estoque" title="Contagem Física">
                                         <i class="fas fa-clipboard-list" aria-hidden="true"></i><span>Contagem Física</span>
                                     </a>
@@ -172,12 +181,12 @@
                         <li class="nav-group" data-nav-group="financeiro">
                             <div class="nav-group-label"><i class="fas fa-wallet" aria-hidden="true"></i><span>Financeiro</span></div>
                             <ul class="nav flex-column nav-group-items">
-                                <li class="nav-item">
+                                <li class="nav-item" data-recurso="financeiro">
                                     <a class="nav-link text-white" href="#" data-page="financeiro" title="Financeiro">
                                         <i class="fas fa-wallet" aria-hidden="true"></i><span>Financeiro</span>
                                     </a>
                                 </li>
-                                <li class="nav-item">
+                                <li class="nav-item" data-recurso="contasBancarias">
                                     <a class="nav-link text-white" href="#" data-page="contas-bancarias" title="Contas Bancárias">
                                         <i class="fas fa-university" aria-hidden="true"></i><span>Contas Bancárias</span>
                                     </a>
@@ -194,12 +203,12 @@
                         <li class="nav-group" data-nav-group="cadastros">
                             <div class="nav-group-label"><i class="fas fa-address-book" aria-hidden="true"></i><span>Cadastros</span></div>
                             <ul class="nav flex-column nav-group-items">
-                                <li class="nav-item">
+                                <li class="nav-item" data-recurso="clientes">
                                     <a class="nav-link text-white" href="#" data-page="clientes" title="Clientes">
                                         <i class="fas fa-user-friends" aria-hidden="true"></i><span>Clientes</span>
                                     </a>
                                 </li>
-                                <li class="nav-item">
+                                <li class="nav-item" data-recurso="fornecedores">
                                     <a class="nav-link text-white" href="#" data-page="fornecedores" title="Fornecedores">
                                         <i class="fas fa-truck" aria-hidden="true"></i><span>Fornecedores</span>
                                     </a>
@@ -241,7 +250,7 @@
                                         <i class="fas fa-stethoscope" aria-hidden="true"></i><span>Diagnóstico NF-e</span>
                                     </a>
                                 </li>
-                                <li class="nav-item" data-recurso="fiscal">
+                                <li class="nav-item" data-recurso="centralContabil">
                                     <a class="nav-link text-white" href="#" data-page="central-contabil" title="Central Contábil">
                                         <i class="fas fa-file-export" aria-hidden="true"></i><span>Central Contábil</span>
                                     </a>
@@ -287,57 +296,57 @@
                                         <i class="fas fa-route" aria-hidden="true"></i><span>Roteamento</span>
                                     </a>
                                 </li>
-                                <li class="nav-item" id="nav-usuarios">
+                                <li class="nav-item" id="nav-usuarios" data-recurso="usuarios">
                                     <a class="nav-link text-white" href="#" data-page="usuarios" title="Usuários">
                                         <i class="fas fa-users" aria-hidden="true"></i><span>Usuários</span>
                                     </a>
                                 </li>
-                                <li class="nav-item">
+                                <li class="nav-item" data-recurso="licenca">
                                     <a class="nav-link text-white" href="#" data-page="licenca" title="Assinatura CDS">
                                         <i class="fas fa-id-card" aria-hidden="true"></i><span>Assinatura</span>
                                     </a>
                                 </li>
-                                <li class="nav-item">
+                                <li class="nav-item" data-recurso="auditoria">
                                     <a class="nav-link text-white" href="#" data-page="auditoria" title="Auditoria">
                                         <i class="fas fa-shield-alt" aria-hidden="true"></i><span>Auditoria</span>
                                     </a>
                                 </li>
-                                <li class="nav-item" id="nav-observabilidade">
+                                <li class="nav-item" id="nav-observabilidade" data-recurso="observabilidade">
                                     <a class="nav-link text-white" href="#" data-page="observabilidade" title="Observabilidade">
                                         <i class="fas fa-chart-line" aria-hidden="true"></i><span>Observabilidade</span>
                                     </a>
                                 </li>
-                                <li class="nav-item" id="nav-mib-analytics">
+                                <li class="nav-item" id="nav-mib-analytics" data-recurso="mibAnalytics">
                                     <a class="nav-link text-white" href="#" data-page="mib-analytics" title="MIB Analytics">
                                         <i class="fas fa-brain" aria-hidden="true"></i><span>MIB Analytics</span>
                                     </a>
                                 </li>
-                                <li class="nav-item" id="nav-enterprise-search">
+                                <li class="nav-item" id="nav-enterprise-search" data-recurso="enterpriseSearch">
                                     <a class="nav-link text-white" href="#" data-page="enterprise-search" title="Enterprise Search">
                                         <i class="fas fa-globe" aria-hidden="true"></i><span>Enterprise Search</span>
                                     </a>
                                 </li>
-                                <li class="nav-item" id="nav-knowledge-center">
+                                <li class="nav-item" id="nav-knowledge-center" data-recurso="knowledgeCenter">
                                     <a class="nav-link text-white" href="#" data-page="knowledge-center" title="Knowledge Center">
                                         <i class="fas fa-project-diagram" aria-hidden="true"></i><span>Knowledge Center</span>
                                     </a>
                                 </li>
-                                <li class="nav-item" id="nav-cip-insights">
+                                <li class="nav-item" id="nav-cip-insights" data-recurso="cipInsights">
                                     <a class="nav-link text-white" href="#" data-page="cip-insights" title="CIP Insights">
                                         <i class="fas fa-lightbulb" aria-hidden="true"></i><span>CIP Insights</span>
                                     </a>
                                 </li>
-                                <li class="nav-item" id="nav-cds-copiloto">
+                                <li class="nav-item" id="nav-cds-copiloto" data-recurso="cdsCopiloto">
                                     <a class="nav-link text-white" href="#" data-page="cds-copiloto" title="CDS Copiloto">
                                         <i class="fas fa-robot" aria-hidden="true"></i><span>CDS Copiloto</span>
                                     </a>
                                 </li>
-                                <li class="nav-item">
+                                <li class="nav-item" data-recurso="centralEquipamentos">
                                     <a class="nav-link text-white" href="#" data-page="central-equipamentos" title="Central de Equipamentos">
                                         <i class="fas fa-network-wired" aria-hidden="true"></i><span>Central Equipamentos</span>
                                     </a>
                                 </li>
-                                <li class="nav-item">
+                                <li class="nav-item" data-recurso="laboratorioEquipamentos">
                                     <a class="nav-link text-white" href="#" data-page="laboratorio-equipamentos" title="Laboratório de Equipamentos">
                                         <i class="fas fa-flask" aria-hidden="true"></i><span>Lab. Equipamentos</span>
                                     </a>
@@ -348,22 +357,22 @@
                                         <i class="fas fa-weight-scale" aria-hidden="true"></i><span>Toledo Prix IV</span>
                                     </div>
                                 </li>
-                                <li class="nav-item">
+                                <li class="nav-item" data-recurso="enviarProdutosBalanca">
                                     <a class="nav-link text-white ps-4" href="#" data-page="enviar-produtos-balanca" title="Enviar Produtos para Balança Toledo Prix IV">
                                         <i class="fas fa-paper-plane" aria-hidden="true"></i><span>Enviar Produtos</span>
                                     </a>
                                 </li>
-                                <li class="nav-item" data-recurso="fiscal" id="nav-central-diagnostico">
+                                <li class="nav-item" data-recurso="centralDiagnostico" id="nav-central-diagnostico">
                                     <a class="nav-link text-white" href="#" data-page="central-diagnostico" title="Saúde da Central">
                                         <i class="fas fa-heartbeat" aria-hidden="true"></i><span>Saúde da Central</span>
                                     </a>
                                 </li>
-                                <li class="nav-item" data-recurso="fiscal" id="nav-dfe-auditoria">
+                                <li class="nav-item" data-recurso="dfeAuditoria" id="nav-dfe-auditoria">
                                     <a class="nav-link text-white" href="#" data-page="dfe-auditoria" title="Auditoria Motor DF-e">
                                         <i class="fas fa-search-location" aria-hidden="true"></i><span>Auditoria DF-e</span>
                                     </a>
                                 </li>
-                                <li class="nav-item" id="nav-config-avancadas">
+                                <li class="nav-item" id="nav-config-avancadas" data-recurso="configuracoesAvancadas">
                                     <a class="nav-link text-white" href="#" data-page="configuracoes-avancadas" title="Centro de Configurações">
                                         <i class="fas fa-sliders-h" aria-hidden="true"></i><span>Centro de Configurações</span>
                                     </a>

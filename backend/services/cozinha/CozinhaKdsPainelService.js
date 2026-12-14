@@ -166,6 +166,7 @@ function mapearItem(row, historico = {}) {
     pedido_status: row.pedido_status || null,
     pedido_item_id: row.pedido_item_id,
     tipo_item: row.tipo_item,
+    setor_destino: row.setor_destino || null,
     estado_preparacao: row.item_estado,
     sequencia_global: row.item_sequencia_global,
     qty_solicitada: milessimosParaDecimalString(row.qty_solicitada_millis),
@@ -693,6 +694,14 @@ async function listarPainelPreparacao(entrada = {}, opts = {}) {
     bebida: entregaBebidaDisponivel
   });
 
+  const { normalizarSetor, tiposDoSetor } = require('./cozinhaSetores');
+  const setorKds = normalizarSetor(
+    entrada.setor_kds != null ? entrada.setor_kds : entrada.setorKds
+  );
+  const tiposSetor = tiposDoSetor(setorKds);
+  const colsItensPainel = await all(db, `PRAGMA table_info(cozinha_itens)`);
+  const temSetorDestinoPainel = (colsItensPainel || []).some((c) => String(c.name) === 'setor_destino');
+
   const estadosItem = parseListaEstados(
     entrada.estado_item != null ? entrada.estado_item : entrada.estadoItem,
     ESTADOS_ITEM,
@@ -771,6 +780,26 @@ async function listarPainelPreparacao(entrada = {}, opts = {}) {
   } else if (!incluirCancelados && historico !== 'cancelados') {
     where += ` AND i.estado_preparacao <> 'CANCELADO'`;
   }
+  if (setorKds && tiposSetor && tiposSetor.length) {
+    if (temSetorDestinoPainel) {
+      // Cadastro/snapshot tem prioridade; NENHUM não aparece em nenhum painel;
+      // NULL/vazio preserva fallback BAR-01 por tipo_item.
+      where += ` AND (
+        CASE
+          WHEN UPPER(TRIM(COALESCE(i.setor_destino, ''))) = 'NENHUM' THEN NULL
+          WHEN UPPER(TRIM(COALESCE(i.setor_destino, ''))) IN ('COZINHA', 'BAR')
+            THEN UPPER(TRIM(i.setor_destino))
+          WHEN UPPER(COALESCE(i.tipo_item, '')) = 'BEBIDA' THEN 'BAR'
+          WHEN UPPER(COALESCE(i.tipo_item, '')) IN ('PASTEL', 'OUTRO') THEN 'COZINHA'
+          ELSE NULL
+        END
+      ) = ?`;
+      params.push(setorKds);
+    } else {
+      where += ` AND UPPER(COALESCE(i.tipo_item, '')) IN (${tiposSetor.map(() => '?').join(',')})`;
+      params.push(...tiposSetor);
+    }
+  }
 
   const countRow = await get(db, `
     SELECT COUNT(DISTINCT r.id) AS total
@@ -797,6 +826,8 @@ async function listarPainelPreparacao(entrada = {}, opts = {}) {
       success: true,
       empresa_id: empresaId,
       unidade_id: unidadeId,
+      setor_kds: setorKds,
+      tipos_item_setor: tiposSetor || null,
       total,
       limite,
       offset,
@@ -852,7 +883,26 @@ async function listarPainelPreparacao(entrada = {}, opts = {}) {
   } else if (!incluirCancelados) {
     itemWhere += ` AND i.estado_preparacao <> 'CANCELADO'`;
   }
+  if (setorKds && tiposSetor && tiposSetor.length) {
+    if (temSetorDestinoPainel) {
+      itemWhere += ` AND (
+        CASE
+          WHEN UPPER(TRIM(COALESCE(i.setor_destino, ''))) = 'NENHUM' THEN NULL
+          WHEN UPPER(TRIM(COALESCE(i.setor_destino, ''))) IN ('COZINHA', 'BAR')
+            THEN UPPER(TRIM(i.setor_destino))
+          WHEN UPPER(COALESCE(i.tipo_item, '')) = 'BEBIDA' THEN 'BAR'
+          WHEN UPPER(COALESCE(i.tipo_item, '')) IN ('PASTEL', 'OUTRO') THEN 'COZINHA'
+          ELSE NULL
+        END
+      ) = ?`;
+      itemParams.push(setorKds);
+    } else {
+      itemWhere += ` AND UPPER(COALESCE(i.tipo_item, '')) IN (${tiposSetor.map(() => '?').join(',')})`;
+      itemParams.push(...tiposSetor);
+    }
+  }
 
+  const setorDestinoSelect = temSetorDestinoPainel ? 'i.setor_destino' : 'NULL AS setor_destino';
   const rows = await all(db, `
     SELECT
       r.id AS rodada_id,
@@ -884,6 +934,7 @@ async function listarPainelPreparacao(entrada = {}, opts = {}) {
       p.status AS pedido_status,
       i.pedido_item_id,
       i.tipo_item,
+      ${setorDestinoSelect},
       i.estado_preparacao AS item_estado,
       i.motivo_cancelamento AS item_cancelamento_motivo,
       i.operador_cancelamento_id AS item_cancelamento_por,
@@ -972,6 +1023,8 @@ async function listarPainelPreparacao(entrada = {}, opts = {}) {
     success: true,
     empresa_id: empresaId,
     unidade_id: unidadeId,
+    setor_kds: setorKds,
+    tipos_item_setor: tiposSetor || null,
     total,
     limite,
     offset,

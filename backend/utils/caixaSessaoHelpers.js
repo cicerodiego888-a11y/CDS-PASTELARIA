@@ -20,39 +20,45 @@ function erroEmpresaObrigatoriaCaixa(mensagem) {
  * SQL — sessão aberta DA EMPRESA (05.38.C / 05.44).
  * Sempre filtra `empresa_id` na consulta. Não há LIMIT 1 global.
  */
-function montarSqlSessaoAberta({ terminalId, empresaId, sessaoId } = {}) {
+function montarSqlSessaoAberta({ terminalId, empresaId, sessaoId, operadorId } = {}) {
   const emp = empresaIdOperacionalCaixa(empresaId);
   if (emp == null) {
     throw erroEmpresaObrigatoriaCaixa();
   }
 
+  const operador = operadorId != null ? Number(operadorId) : null;
+  const filtroOperador = Number.isInteger(operador) && operador > 0
+    ? ' AND operador_id = ?'
+    : '';
+  const paramsOperador = filtroOperador ? [operador] : [];
+
   if (sessaoId) {
     return {
-      sql: `SELECT * FROM caixa_sessoes WHERE id = ? AND status = 'aberto' AND empresa_id = ?`,
-      params: [sessaoId, emp]
+      sql: `SELECT * FROM caixa_sessoes WHERE id = ? AND status = 'aberto' AND empresa_id = ?${filtroOperador}`,
+      params: [sessaoId, emp, ...paramsOperador]
     };
   }
 
   if (terminalId) {
     return {
-      sql: `SELECT * FROM caixa_sessoes WHERE status = 'aberto' AND terminal_id = ? AND empresa_id = ? ORDER BY id DESC LIMIT 1`,
-      params: [terminalId, emp]
+      sql: `SELECT * FROM caixa_sessoes WHERE status = 'aberto' AND terminal_id = ? AND empresa_id = ?${filtroOperador} ORDER BY id DESC LIMIT 1`,
+      params: [terminalId, emp, ...paramsOperador]
     };
   }
 
   return {
-    sql: `SELECT * FROM caixa_sessoes WHERE status = 'aberto' AND empresa_id = ? ORDER BY id DESC LIMIT 1`,
-    params: [emp]
+    sql: `SELECT * FROM caixa_sessoes WHERE status = 'aberto' AND empresa_id = ?${filtroOperador} ORDER BY id DESC LIMIT 1`,
+    params: [emp, ...paramsOperador]
   };
 }
 
 /**
  * Caminho público: sessão ativa da empresa. O filtro de empresa está no SQL.
  */
-function obterSessaoAtivaDaEmpresa(db, { empresaId, terminalId, sessaoId } = {}, callback) {
+function obterSessaoAtivaDaEmpresa(db, { empresaId, terminalId, sessaoId, operadorId } = {}, callback) {
   let query;
   try {
-    query = montarSqlSessaoAberta({ empresaId, terminalId, sessaoId });
+    query = montarSqlSessaoAberta({ empresaId, terminalId, sessaoId, operadorId });
   } catch (err) {
     if (typeof callback === 'function') return callback(err);
     return Promise.reject(err);

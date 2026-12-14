@@ -3,20 +3,20 @@
 ## Ambiente
 
 - Versão: 1.0.3
-- Commit: 488c804
-- Build: 2026-11-23T11:28:39.008Z
-- Hash app.asar: `9d12276c84a7883990f4e466a72ce8445efe6e082fdc96bf6b161bad0d93310c`
-- Origem: fonte
-- Data: 2026-12-08T11:51:43.006Z
+- Commit: f15380d
+- Build: 2026-12-12T23:20:50.384Z
+- Hash app.asar: `dc13cd0a0fc8a261d0a8212ef25eb19eda3b5018cd2bfd19f7d03e6f10ab9241`
+- Origem: instalador-desatualizado
+- Data: 2026-12-14T03:20:26.242Z
 
 ## Resultados
 
 ✔ Inicialização do ERP
-  - DB ok | pacote: fonte | asar: N/A…
+  - DB ok | pacote: instalador-desatualizado | asar: dc13cd0a0fc8…
 ✔ Login
-  - user=rc4320_1796730701656 perfil=SUPER_ADMIN
+  - user=rc4320_1797218425081 perfil=SUPER_ADMIN
 ✔ Cadastro de Produtos
-  - CRUD ok | embalagem CX×12 | codigo=RC4320-1796730697334-P
+  - CRUD ok | embalagem CX×12 | codigo=RC4320-1797218418799-P
 ✔ Compras
   - NF-e …00000064 | status=EM_REVISAO | empresa=1
 ✔ Financeiro
@@ -34,13 +34,13 @@
 ✔ Relatórios
   - compras=0 fin=0 prod=0
 ✔ Performance
-  - 5.7s | mem 29.1MB | sql=16
+  - 7.4s | mem 31.5MB | sql=16
 
 ## Estatísticas
 
-- Tempo total: 5.7s
-- Memória máxima: 29.1 MB
-- CPU user: 2797 ms
+- Tempo total: 7.4s
+- Memória máxima: 31.5 MB
+- CPU user: 5375 ms
 - Testes/etapas: 12
 - Exceções: 0
 - Consultas SQL: 16

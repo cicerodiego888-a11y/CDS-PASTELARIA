@@ -653,10 +653,11 @@ function iniciarAplicacaoElectron(options = {}) {
 
   app.disableHardwareAcceleration();
   app.commandLine.appendSwitch('disable-gpu');
-  app.commandLine.appendSwitch('disable-software-rasterizer');
+  // NOTA: '--disable-software-rasterizer' foi removido — sem ele o Chromium
+  // não consegue criar contexto WebGL (getContext('webgl') === null) e o
+  // CDSinho 3D cai no fallback. WebGL segue por software (SwiftShader),
+  // sem exigir GPU física; o mascote limita a ~30 FPS e pausa quando oculto.
   app.commandLine.appendSwitch('disable-features', 'UseSkiaRenderer');
-  // RC3.16.4 — evita Chromium reutilizar JS/CSS antigos de http://127.0.0.1 após rebuilds
-  app.commandLine.appendSwitch('disable-http-cache');
 
   app.whenReady().then(async () => {
     try {

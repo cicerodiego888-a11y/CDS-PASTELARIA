@@ -1,5 +1,6 @@
 const express = require('express');
 const router = express.Router();
+const { exigirRecurso } = require('../middleware/validarRecursoImplantacao');
 const db = require('../database');
 const path = require('path');
 const fs = require('fs');
@@ -21,6 +22,8 @@ const {
 const { gravarAuditoria } = require('../services/auditoria');
 const { validarMotivoTexto } = require('../services/validacao/validarMotivoTexto');
 const { middlewareResolverEmpresaVenda } = require('../services/vendas/VendaEmpresaContextoService');
+const { resolverEmpresasParaConsulta } = require('../services/empresas/UsuarioEmpresaService');
+const { sqlFiltroEmpresasVenda } = require('../utils/vendasEmpresaHelpers');
 const {
   statusDeErroFiscalEmpresa,
   mensagemErroFiscalSanitizada
@@ -558,10 +561,25 @@ router.post('/notas/:id/cancelar', anexarEmpresaFiscal, async (req, res) => {
   }
 });
 
-router.get('/notas', anexarEmpresaFiscal, (req, res) => {
+// Consulta de NFC-e emitidas — empresas autorizadas para consulta.
+// ?empresa_id=todas → todas as empresas da abrangência do usuário;
+// ?empresa_id=<id> → somente essa empresa (validada); ausente → contexto.
+// Somente leitura: não emite, não transmite, não altera documentos.
+router.get('/notas', anexarEmpresaFiscal, async (req, res) => {
   const todas = req.query.todas === '1';
-  const params = [req.empresaId];
-  let where = ' WHERE v.empresa_id = ? ';
+  const params = [];
+
+  let empresaIds;
+  try {
+    empresaIds = await resolverEmpresasParaConsulta(req, { db });
+  } catch (errConsulta) {
+    return res.status(errConsulta.status || errConsulta.statusCode || 403).json({
+      error: errConsulta.message || 'Empresa não autorizada para esta consulta.',
+      code: errConsulta.code || 'EMPRESA_NAO_AUTORIZADA'
+    });
+  }
+
+  let where = ' WHERE ' + sqlFiltroEmpresasVenda('v', empresaIds, params);
 
   if (!todas) {
     const dataHoje = agoraLocalBrasil().split(' ')[0];
@@ -570,9 +588,13 @@ router.get('/notas', anexarEmpresaFiscal, (req, res) => {
   }
 
   db.all(`
-    SELECT n.*, v.codigo as venda_codigo, v.total as venda_total
+    SELECT n.*, v.codigo as venda_codigo, v.total as venda_total,
+           emp.nome_fantasia AS empresa_nome,
+           emp.razao_social AS empresa_razao_social,
+           emp.cnpj AS empresa_cnpj
     FROM nfce_notas n
     INNER JOIN vendas v ON v.id = n.venda_id
+    LEFT JOIN empresas emp ON emp.id = v.empresa_id
     ${where}
     ORDER BY n.id DESC
   `, params, (err, rows) => {
@@ -581,21 +603,36 @@ router.get('/notas', anexarEmpresaFiscal, (req, res) => {
   });
 });
 
-router.get('/notas/:id', anexarEmpresaFiscal, (req, res) => {
+router.get('/notas/:id', anexarEmpresaFiscal, async (req, res) => {
+  const params = [req.params.id];
+  let empresaIds;
+  try {
+    empresaIds = await resolverEmpresasParaConsulta(req, { db });
+  } catch (errConsulta) {
+    return res.status(errConsulta.status || errConsulta.statusCode || 403).json({
+      error: errConsulta.message || 'Empresa não autorizada para esta consulta.',
+      code: errConsulta.code || 'EMPRESA_NAO_AUTORIZADA'
+    });
+  }
+  const filtro = sqlFiltroEmpresasVenda('v', empresaIds, params);
   db.get(`
-    SELECT n.*, v.codigo as venda_codigo, v.total as venda_total
+    SELECT n.*, v.codigo as venda_codigo, v.total as venda_total,
+           emp.nome_fantasia AS empresa_nome,
+           emp.razao_social AS empresa_razao_social,
+           emp.cnpj AS empresa_cnpj
     FROM nfce_notas n
     INNER JOIN vendas v ON v.id = n.venda_id
+    LEFT JOIN empresas emp ON emp.id = v.empresa_id
     WHERE n.id = ?
-      AND v.empresa_id = ?
-  `, [req.params.id, req.empresaId], (err, row) => {
+      AND ${filtro}
+  `, params, (err, row) => {
     if (err) return res.status(500).json({ error: err.message });
     if (!row) return res.status(404).json({ error: 'NFC-e não encontrada.', code: 'NFCE_NAO_ENCONTRADA' });
     res.json(row);
   });
 });
 
-router.post('/exportar-contabilidade', async (req, res) => {
+router.post('/exportar-contabilidade', exigirRecurso('centralContabil'), async (req, res) => {
   let resultado = null;
 
   try {

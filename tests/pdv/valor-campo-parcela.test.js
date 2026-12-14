@@ -68,19 +68,23 @@ describe('campo de valor da parcela — total só como limite', () => {
     PagamentoSequencial.reset();
   });
 
-  it('abrir Débito deixa o campo vazio e não grava o total da venda', () => {
+  it('abrir Débito pré-preenche o saldo restante editável e não grava valor fixo', () => {
     const inicio = FONTE_PDV.indexOf('function garantirModalValorDireto');
     const fim = FONTE_PDV.indexOf('function escolherFormaDireta');
     const trecho = FONTE_PDV.slice(inicio, fim);
     assert.equal(digitar('', ''), '');
-    assert.match(trecho, /if \(opcoes\.limparValor\) \$\('#valorParcelaDireta'\)\.val\(''\)/);
+    // Novo fluxo ENTER: o campo abre com o saldo restante formatado (pt-BR),
+    // permanecendo editável para recebimento parcial.
+    assert.match(trecho, /opcoes\.limparValor \|\| !valorDigitadoAtual/);
+    assert.match(trecho, /campoValorDireto\.val\(ValorMonetarioPdv\.formatar\(visao\.restante\)\)/);
     assert.match(trecho, /placeholder="0,00"/);
-    assert.doesNotMatch(trecho, /val\('0,00'\)/);
-    assert.doesNotMatch(trecho, /formatar\(restante\)/);
     assert.doesNotMatch(trecho, /input\.value\s*=/);
     assert.match(trecho, /excedeRestante\(valor, interacao\.visao\(\)\.restante\)/);
     assert.match(trecho, /confirmarValor\(valor,/);
     assert.doesNotMatch(trecho, /valor\s*\+\s*totalVenda|valor\s*\+\s*.*restante/);
+    // O pré-preenchimento usa o restante oficial da interação, nunca o total fixo.
+    assert.equal(ValorMonetarioPdv.formatar(21.99), '21,99');
+    assert.equal(ValorMonetarioPdv.ler(ValorMonetarioPdv.formatar(21.99)), 21.99);
   });
 
   it('digitar 20 sobre o 0,00 antigo virava 200 e a máscara gravava os R$ 50,00', () => {

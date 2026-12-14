@@ -99,6 +99,14 @@ async function obterDaEmpresa(empresaId, mesaId, opts = {}) {
   return mapear(row);
 }
 
+async function obterPorNumero(empresaId, numero, opts = {}) {
+  const emp = exigirEmpresa(empresaId);
+  const n = normalizarNumero(numero);
+  const row = await get(conn(opts), 'SELECT * FROM mesas WHERE empresa_id = ? AND numero = ?', [emp, n]);
+  if (!row) throw erro('Mesa não encontrada.', 404, 'MESA_NAO_ENCONTRADA');
+  return mapear(row);
+}
+
 async function criar(empresaId, body = {}, opts = {}) {
   const emp = exigirEmpresa(empresaId);
   const numero = normalizarNumero(body.numero);
@@ -169,5 +177,6 @@ module.exports = {
   criar,
   atualizar,
   obterDaEmpresa,
+  obterPorNumero,
   validarMesaDoPedido
 };

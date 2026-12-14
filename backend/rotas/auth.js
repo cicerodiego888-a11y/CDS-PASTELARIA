@@ -18,8 +18,53 @@ const {
   exigirSuperAdmin,
   verificarPermissaoEspecifica,
   exigirPerfilAjusteEstoque,
-  buscarPermissoesUsuario
+  buscarPermissoesUsuario,
+  cabecalhoSetCookieToken,
+  cabecalhoClearCookieToken
 } = require('../middleware/auth');
+const { exigirRecurso } = require('../middleware/validarRecursoImplantacao');
+const { criarCatalogo: criarCatalogoPermissoesUsuarios } = require('../services/usuarios/catalogoPermissoesUsuarios');
+const {
+  salvarPermissoes: salvarPermissoesUsuario,
+  listarPermissoes: listarPermissoesUsuario,
+  validarPermissoesSelecionadas,
+  validarPermissoesParaUsuario
+} = require('../services/usuarios/PermissoesUsuarioService');
+
+const PERFIS_USUARIO_CONHECIDOS = new Set([
+  'SUPER_ADMIN',
+  'ADMIN',
+  'USUARIO',
+  'SUPORTE',
+  'SUPERVISOR',
+  'GERENTE'
+]);
+const PERFIS_CRIACAO_USUARIO = new Set(['SUPER_ADMIN', 'ADMIN', 'USUARIO']);
+const ROLES_CRIACAO_USUARIO = new Set(['admin', 'operador']);
+
+function normalizarPerfilUsuario(valor) {
+  if (typeof valor !== 'string' || !valor.trim()) return null;
+  const perfil = valor.trim().toUpperCase();
+  return PERFIS_USUARIO_CONHECIDOS.has(perfil) ? perfil : null;
+}
+
+function normalizarRoleUsuario(valor) {
+  if (typeof valor !== 'string' || !valor.trim()) return null;
+  return valor.trim().toLowerCase();
+}
+
+function permissaoInvalida(err) {
+  return ['PERMISSOES_INVALIDAS', 'PERMISSAO_DESCONHECIDA', 'PERMISSAO_NAO_SELECIONAVEL'].includes(err?.code);
+}
+
+// Usuários é um módulo licenciável, mas alteração própria de senha permanece
+// compartilhada pela autenticação e não depende da tela de gerenciamento.
+router.use('/usuarios', (req, res, next) => {
+  if (req.method === 'POST' && String(req.path || '').toLowerCase() === '/alterar-senha') {
+    return next();
+  }
+  return exigirRecurso('usuarios')(req, res, next);
+});
 
 /** RC5.1.4 — jti de tokens de supervisor já consumidos (jti → expMs). */
 const supervisorJtIsUsados = new Map();
@@ -223,6 +268,7 @@ function finalizarLoginComUsuario(req, res, usuario) {
           { expiresIn: '8h' }
         );
 
+        res.setHeader('Set-Cookie', cabecalhoSetCookieToken(token));
         res.json({
           token,
           user: {
@@ -601,11 +647,16 @@ router.post('/logout', verificarToken, (req, res) => {
     console.error('Erro ao gravar auditoria de logout:', auditErr);
   });
 
+  res.setHeader('Set-Cookie', cabecalhoClearCookieToken());
   res.json({ message: 'Logout realizado com sucesso' });
 });
 
 router.get('/permissoes-disponiveis', exigirAdmin, (req, res) => {
   res.json(PERMISSOES_DISPONIVEIS);
+});
+
+router.get('/usuarios/catalogo-permissoes', exigirAdmin, (req, res) => {
+  res.json(criarCatalogoPermissoesUsuarios(PERMISSOES_DISPONIVEIS));
 });
 
 function filtroStatusUsuarios(status) {
@@ -622,9 +673,11 @@ router.get('/usuarios', verificarToken, (req, res) => {
     `SELECT
         u.id,
         u.username,
+        u.nome,
         u.role,
         COALESCE(u.perfil, 'USUARIO') as perfil,
         COALESCE(u.pode_alterar_senhas, 0) as pode_alterar_senhas,
+        COALESCE(u.empresa_abrangencia, 'ESPECIFICAS') AS empresa_abrangencia,
         COALESCE(u.ativo, 1) AS ativo,
         u.created_at,
         COALESCE(GROUP_CONCAT(up.permissao), '') AS permissoes
@@ -651,11 +704,22 @@ router.get('/usuarios', verificarToken, (req, res) => {
 
 router.post('/usuarios', exigirAdmin, (req, res) => {
   const username = String(req.body?.username || '').trim();
+  const nome = String(req.body?.nome || username).trim() || username;
   const password = String(req.body?.password || '');
-  const role = req.body?.role === 'admin' ? 'admin' : 'operador';
-  const perfil = ['SUPER_ADMIN', 'ADMIN', 'USUARIO'].includes(req.body?.perfil) ? req.body.perfil : 'USUARIO';
-  const podeAlterarSenhas = req.body?.pode_alterar_senhas === 1 || req.body?.pode_alterar_senhas === true ? 1 : 0;
-  const permissoes = Array.isArray(req.body?.permissoes) ? req.body.permissoes : [];
+  const roleFoiInformada = req.body?.role != null && String(req.body.role).trim() !== '';
+  const perfilFoiInformado = req.body?.perfil != null && String(req.body.perfil).trim() !== '';
+  const roleInformada = roleFoiInformada ? normalizarRoleUsuario(req.body.role) : null;
+  const perfilInformado = perfilFoiInformado ? normalizarPerfilUsuario(req.body.perfil) : null;
+  const temPermissoes = Object.prototype.hasOwnProperty.call(req.body || {}, 'permissoes');
+  const permissoes = temPermissoes ? req.body.permissoes : [];
+  let role = roleInformada || 'operador';
+  let perfil = perfilInformado || 'USUARIO';
+  let podeAlterarSenhas = req.body?.pode_alterar_senhas === 1 || req.body?.pode_alterar_senhas === true ? 1 : 0;
+  const abrangenciaFoiInformada = req.body?.empresa_abrangencia != null;
+  let abrangencia = UsuarioEmpresaService.normalizarAbrangencia(req.body?.empresa_abrangencia);
+  const empresasEspecificas = Array.isArray(req.body?.empresas)
+    ? req.body.empresas.map((e) => Number(e && (e.empresa_id != null ? e.empresa_id : e.id != null ? e.id : e))).filter((n) => Number.isInteger(n) && n > 0)
+    : null;
 
   if (!username || !password) {
     return res.status(400).json({ error: 'Usuário e senha são obrigatórios.' });
@@ -665,16 +729,25 @@ router.post('/usuarios', exigirAdmin, (req, res) => {
     return res.status(400).json({ error: 'A senha deve ter pelo menos 4 caracteres.' });
   }
 
-  // Verificar se o usuário logado pode criar este perfil
-  const perfilLogado = req.user?.perfil || 'USUARIO';
+  if ((roleFoiInformada && !roleInformada) || (perfilFoiInformado && !perfilInformado)) {
+    return res.status(400).json({ error: 'Perfil ou role inválido.' });
+  }
+  try {
+    validarPermissoesSelecionadas(permissoes, PERMISSOES_DISPONIVEIS);
+  } catch (err) {
+    return res.status(400).json({ error: err.message, code: err.code });
+  }
+  const perfilLogado = String(req.user?.perfil || 'USUARIO').toUpperCase();
   if (perfil === 'SUPER_ADMIN' && perfilLogado !== 'SUPER_ADMIN') {
     return res.status(403).json({ error: 'Apenas SUPER_ADMIN pode criar outros SUPER_ADMINs.' });
   }
 
   db.get(
-    'SELECT id, COALESCE(ativo, 1) AS ativo FROM usuarios WHERE username = ?',
+    `SELECT id, role, perfil, pode_alterar_senhas, empresa_abrangencia,
+            COALESCE(ativo, 1) AS ativo
+       FROM usuarios WHERE username = ?`,
     [username],
-    (errBusca, existente) => {
+    async (errBusca, existente) => {
     if (errBusca) {
       return res.status(500).json({ error: 'Erro ao validar usuário.' });
     }
@@ -683,82 +756,136 @@ router.post('/usuarios', exigirAdmin, (req, res) => {
       return res.status(409).json({ error: 'Já existe um usuário ativo com esse login.' });
     }
 
+    if (existente && existente.ativo === 0) {
+      if (!roleFoiInformada) role = existente.role || role;
+      else if (normalizarRoleUsuario(existente.role) === roleInformada) role = existente.role;
+      if (!perfilFoiInformado) perfil = existente.perfil || perfil;
+      else if (normalizarPerfilUsuario(existente.perfil) === perfilInformado) perfil = existente.perfil;
+      if (req.body?.pode_alterar_senhas == null) {
+        podeAlterarSenhas = Number(existente.pode_alterar_senhas) === 1 ? 1 : 0;
+      }
+      if (!abrangenciaFoiInformada) {
+        abrangencia = UsuarioEmpresaService.normalizarAbrangencia(existente.empresa_abrangencia);
+      }
+    }
+
+    if ((!ROLES_CRIACAO_USUARIO.has(role) &&
+          !(existente && existente.ativo === 0 && normalizarRoleUsuario(role) === normalizarRoleUsuario(existente.role))) ||
+        (!PERFIS_CRIACAO_USUARIO.has(perfil) &&
+          !(existente && existente.ativo === 0 && normalizarPerfilUsuario(existente.perfil) === normalizarPerfilUsuario(perfil)))) {
+      return res.status(400).json({ error: 'Role ou perfil auxiliar não pode ser atribuído a um novo usuário.' });
+    }
+
+    if (perfil === 'SUPER_ADMIN' && perfilLogado !== 'SUPER_ADMIN') {
+      return res.status(403).json({ error: 'Apenas SUPER_ADMIN pode criar outros SUPER_ADMINs.' });
+    }
+
+    try {
+      await validarPermissoesParaUsuario(
+        db, existente && existente.ativo === 0 ? existente.id : null, permissoes, PERMISSOES_DISPONIVEIS
+      );
+    } catch (errPermissoes) {
+      return res.status(permissaoInvalida(errPermissoes) ? 400 : 500).json({
+        error: errPermissoes.message || 'Não foi possível validar as permissões.',
+        code: errPermissoes.code || 'PERMISSOES_USUARIO_FALHOU'
+      });
+    }
+
     const hash = bcrypt.hashSync(password, 10);
 
     const finalizarCadastro = async (usuarioId) => {
       const detalhesCadastro = {
         username,
+        nome,
         role,
         perfil,
         reativado: !!(existente && existente.ativo === 0)
       };
 
-      // Todo usuário não-admin nasce com vínculo às empresas ativas (PDV/ERP/Caixa).
+      // Vínculo empresarial do novo operador (Sprint 01):
+      // - TODAS: não depende de vínculo (abrangência cobre todas as ativas).
+      // - ESPECIFICAS: sincroniza EXATAMENTE as empresas informadas; lista
+      //   ausente/vazia = zero vínculos = acesso bloqueado (sem auto-vínculo).
       let vinculosEmpresas = [];
       if (!UsuarioEmpresaService.administradorOperacional({ role, perfil })) {
         try {
-          vinculosEmpresas = await UsuarioEmpresaService.assegurarVinculosEmpresasAtivas(
-            usuarioId,
-            { db }
-          );
-          detalhesCadastro.empresas_vinculadas = vinculosEmpresas
-            .map((v) => v && (v.empresa_id != null ? v.empresa_id : v.empresaId))
-            .filter((id) => id != null);
-          if (!detalhesCadastro.empresas_vinculadas.length) {
-            return res.status(500).json({
-              error: 'Não há empresa ativa para vincular o usuário. Cadastre/ative uma empresa e tente de novo.',
-              code: 'EMPRESA_ATIVA_AUSENTE',
-              id: usuarioId
-            });
+          if (abrangencia === 'ESPECIFICAS') {
+            await sincronizarEmpresasEspecificas(usuarioId, empresasEspecificas || [], { db });
+            const vinculos = await UsuarioEmpresaService.listarVinculosDoUsuario(usuarioId, { db });
+            vinculosEmpresas = vinculos
+              .filter((v) => Number(v.ativo) === 1)
+              .map((v) => v.empresa_id);
           }
+          detalhesCadastro.empresas_vinculadas = vinculosEmpresas;
         } catch (errVinculo) {
           console.error('Falha ao vincular empresas ao novo operador:', errVinculo);
           return res.status(500).json({
-            error: 'Usuário criado, mas não foi possível vincular às empresas. Tente novamente.',
+            error: 'Usuário criado, mas não foi possível configurar as empresas. Tente novamente.',
             code: 'VINCULO_EMPRESA_FALHOU',
             id: usuarioId
           });
         }
       }
 
-      if (role === 'admin') {
-        auditarAcaoUsuario(req, 'criar_usuario', usuarioId, detalhesCadastro);
-        return res.json({
-          id: usuarioId,
-          username,
-          role,
-          perfil,
-          pode_alterar_senhas: podeAlterarSenhas,
-          permissoes: PERMISSOES_DISPONIVEIS,
-          message: existente
-            ? 'Usuário reativado com sucesso.'
-            : 'Usuário administrador cadastrado com sucesso.'
+      // Persiste a abrangência (vínculos ESPECÍFICAS já sincronizados acima;
+      // TODAS não depende de vínculo — não vira admin operacional).
+      const abrangenciaFinal = abrangencia;
+      if (!UsuarioEmpresaService.administradorOperacional({ role, perfil })) {
+        try {
+          await UsuarioEmpresaService.definirAbrangenciaEmpresa(usuarioId, abrangenciaFinal, { db });
+        } catch (errAbr) {
+          console.error('Falha ao configurar abrangência empresarial:', errAbr);
+          return res.status(500).json({
+            error: 'Usuário criado, mas a abrangência de empresas não foi gravada. Tente novamente.',
+            code: 'ABRANGENCIA_FALHOU',
+            id: usuarioId
+          });
+        }
+      }
+      detalhesCadastro.empresa_abrangencia = abrangenciaFinal;
+
+      let permissoesSalvas;
+      try {
+        permissoesSalvas = await salvarPermissoesUsuario(
+          db, usuarioId, permissoes, PERMISSOES_DISPONIVEIS
+        );
+      } catch (errPermissoes) {
+        console.error('Falha ao salvar permissões do usuário:', errPermissoes);
+        return res.status(permissaoInvalida(errPermissoes) ? 400 : 500).json({
+          error: errPermissoes.message || 'Usuário criado, mas não foi possível salvar as permissões.',
+          code: errPermissoes.code || 'PERMISSOES_USUARIO_FALHOU',
+          id: usuarioId
         });
       }
 
-      salvarPermissoes(usuarioId, permissoes, () => {
-        auditarAcaoUsuario(req, 'criar_usuario', usuarioId, { ...detalhesCadastro, permissoes });
-        res.json({
-          id: usuarioId,
-          username,
-          role,
-          perfil,
-          pode_alterar_senhas: podeAlterarSenhas,
-          permissoes,
-          empresas_vinculadas: detalhesCadastro.empresas_vinculadas || [],
-          message: existente
-            ? 'Usuário reativado com sucesso.'
+      auditarAcaoUsuario(req, 'criar_usuario', usuarioId, {
+        ...detalhesCadastro,
+        permissoes: permissoesSalvas
+      });
+      return res.json({
+        id: usuarioId,
+        username,
+        nome,
+        role,
+        perfil,
+        pode_alterar_senhas: podeAlterarSenhas,
+        permissoes: permissoesSalvas,
+        empresas_vinculadas: detalhesCadastro.empresas_vinculadas || [],
+        message: existente
+          ? 'Usuário reativado com sucesso.'
+          : role === 'admin'
+            ? 'Usuário administrador cadastrado com sucesso.'
             : 'Usuário cadastrado com sucesso.'
-        });
       });
     };
 
     if (existente && existente.ativo === 0) {
       return db.run(
         `UPDATE usuarios
-         SET password_hash = ?, role = ?, nome = ?, perfil = ?, pode_alterar_senhas = ?, ativo = 1
+         SET password_hash = ?, role = ?, nome = ?, perfil = ?, pode_alterar_senhas = ?, ativo = 1,
+             empresa_abrangencia = ?
          WHERE id = ?`,
-        [hash, role, username, perfil, podeAlterarSenhas, existente.id],
+        [hash, role, nome, perfil, podeAlterarSenhas, abrangencia, existente.id],
         function (errUpdate) {
           if (errUpdate) {
             return res.status(500).json({ error: 'Erro ao reativar usuário.' });
@@ -769,8 +896,8 @@ router.post('/usuarios', exigirAdmin, (req, res) => {
     }
 
     db.run(
-      `INSERT INTO usuarios (username, password_hash, role, nome, perfil, pode_alterar_senhas, ativo) VALUES (?, ?, ?, ?, ?, ?, 1)`,
-      [username, hash, role, username, perfil, podeAlterarSenhas],
+      `INSERT INTO usuarios (username, password_hash, role, nome, perfil, pode_alterar_senhas, ativo, empresa_abrangencia) VALUES (?, ?, ?, ?, ?, ?, 1, ?)`,
+      [username, hash, role, nome, perfil, podeAlterarSenhas, abrangencia],
       function (errInsert) {
         if (errInsert) {
           return res.status(500).json({ error: 'Erro ao cadastrar usuário.' });
@@ -783,6 +910,32 @@ router.post('/usuarios', exigirAdmin, (req, res) => {
 });
 
 const exigirContexto = criarMiddlewareContextoEmpresa(db, { obrigatorio: true });
+
+/**
+ * Sprint 01 — ESPECIFICAS: deixa ativos exatamente os vínculos informados
+ * e inativa os demais. Lista vazia = nenhum vínculo (acesso bloqueado).
+ */
+async function sincronizarEmpresasEspecificas(usuarioId, empresaIds, opts = {}) {
+  const { db: dbOp } = opts;
+  const atuais = await UsuarioEmpresaService.listarVinculosDoUsuario(usuarioId, { db: dbOp });
+  const desejadas = new Set((empresaIds || []).map(Number));
+  for (const vinculo of atuais) {
+    const eid = Number(vinculo.empresa_id);
+    const deveAtivo = desejadas.has(eid);
+    const estaAtivo = Number(vinculo.ativo) === 1;
+    if (deveAtivo && !estaAtivo) {
+      await UsuarioEmpresaService.vincularUsuarioEmpresa(usuarioId, { empresaId: eid }, { db: dbOp });
+    } else if (!deveAtivo && estaAtivo) {
+      await UsuarioEmpresaService.inativarVinculo(usuarioId, { empresaId: eid }, { db: dbOp });
+    }
+  }
+  for (const eid of desejadas) {
+    const jaTem = (atuais || []).some((v) => Number(v.empresa_id) === eid);
+    if (!jaTem) {
+      await UsuarioEmpresaService.vincularUsuarioEmpresa(usuarioId, { empresaId: eid }, { db: dbOp });
+    }
+  }
+}
 
 function responderErroVinculo(res, err) {
   const code = err && err.code ? err.code : 'ERRO_VINCULO';
@@ -870,44 +1023,117 @@ router.delete('/usuarios/:id/empresas/:empresaId', exigirAdmin, exigirContexto, 
 
 router.put('/usuarios/:id', exigirAdmin, (req, res) => {
   const id = Number(req.params.id);
-  const role = req.body?.role === 'admin' ? 'admin' : 'operador';
-  const perfil = ['SUPER_ADMIN', 'ADMIN', 'USUARIO'].includes(req.body?.perfil) ? req.body.perfil : 'USUARIO';
-  const podeAlterarSenhas = req.body?.pode_alterar_senhas === 1 || req.body?.pode_alterar_senhas === true ? 1 : 0;
-  const permissoes = Array.isArray(req.body?.permissoes) ? req.body.permissoes : [];
+  const nome = typeof req.body?.nome === 'string' ? req.body.nome.trim() : null;
+  const roleFoiInformada = req.body?.role != null && String(req.body.role).trim() !== '';
+  const perfilFoiInformado = req.body?.perfil != null && String(req.body.perfil).trim() !== '';
+  const roleInformada = roleFoiInformada ? normalizarRoleUsuario(req.body.role) : null;
+  const perfilInformado = perfilFoiInformado ? normalizarPerfilUsuario(req.body.perfil) : null;
+  const temPermissoes = Object.prototype.hasOwnProperty.call(req.body || {}, 'permissoes');
+  const permissoes = temPermissoes ? req.body.permissoes : null;
+  const podeAlterarSenhasFoiInformado = Object.prototype.hasOwnProperty.call(req.body || {}, 'pode_alterar_senhas');
   const password = String(req.body?.password || '');
+  const abrangenciaFoiInformada = Object.prototype.hasOwnProperty.call(req.body || {}, 'empresa_abrangencia');
+  const abrangenciaInformada = abrangenciaFoiInformada
+    ? UsuarioEmpresaService.normalizarAbrangencia(req.body.empresa_abrangencia)
+    : null;
+  const empresasEspecificas = Array.isArray(req.body?.empresas)
+    ? req.body.empresas.map((e) => Number(e && (e.empresa_id != null ? e.empresa_id : e.id != null ? e.id : e))).filter((n) => Number.isInteger(n) && n > 0)
+    : null;
 
-  if (!id) {
+  if (!Number.isInteger(id) || id <= 0) {
     return res.status(400).json({ error: 'ID inválido.' });
   }
-
-  // Verificar se o usuário logado pode alterar para este perfil
-  const perfilLogado = req.user?.perfil || 'USUARIO';
-  if (perfil === 'SUPER_ADMIN' && perfilLogado !== 'SUPER_ADMIN') {
-    return res.status(403).json({ error: 'Apenas SUPER_ADMIN pode definir perfil SUPER_ADMIN.' });
+  if (req.body?.nome != null && !nome) {
+    return res.status(400).json({ error: 'O nome do usuário não pode ficar vazio.' });
+  }
+  if ((roleFoiInformada && !roleInformada) || (perfilFoiInformado && !perfilInformado)) {
+    return res.status(400).json({ error: 'Perfil ou role inválido.' });
+  }
+  if (temPermissoes) {
+    try {
+      validarPermissoesSelecionadas(permissoes, PERMISSOES_DISPONIVEIS);
+    } catch (err) {
+      return res.status(400).json({ error: err.message, code: err.code });
+    }
+  }
+  if (password && password.length < 4) {
+    return res.status(400).json({ error: 'A senha deve ter pelo menos 4 caracteres.' });
   }
 
+  const perfilLogado = String(req.user?.perfil || 'USUARIO').toUpperCase();
   db.get('SELECT * FROM usuarios WHERE id = ?', [id], (errBusca, usuario) => {
     if (errBusca) {
       return res.status(500).json({ error: 'Erro ao localizar usuário.' });
     }
-
     if (!usuario) {
       return res.status(404).json({ error: 'Usuário não encontrado.' });
     }
 
-    // Impedir que um ADMIN altere um SUPER_ADMIN
-    if (usuario.perfil === 'SUPER_ADMIN' && perfilLogado !== 'SUPER_ADMIN') {
-      return res.status(403).json({ error: 'Apenas SUPER_ADMIN pode alterar outro SUPER_ADMIN.' });
-    }
+    const executarAtualizacao = async () => {
+      const roleExistente = normalizarRoleUsuario(usuario.role);
+      let role = roleInformada || usuario.role || 'operador';
+      if (roleInformada && roleExistente === roleInformada) role = usuario.role;
+      const perfilExistente = normalizarPerfilUsuario(usuario.perfil);
+      let perfil = perfilInformado || perfilExistente || usuario.perfil || 'USUARIO';
+      if (perfilInformado && perfilExistente === perfilInformado) {
+        perfil = usuario.perfil;
+      }
 
-    const finalizar = async () => {
-      const detalhesAtualizacao = { role, perfil, pode_alterar_senhas: podeAlterarSenhas, senha_alterada: !!password };
+      if (!ROLES_CRIACAO_USUARIO.has(role) && normalizarRoleUsuario(role) !== roleExistente) {
+        return res.status(400).json({ error: 'Role auxiliar só pode ser preservada no usuário existente.' });
+      }
+      if (!PERFIS_CRIACAO_USUARIO.has(perfil) && perfil !== usuario.perfil &&
+          normalizarPerfilUsuario(perfil) !== perfilExistente) {
+        return res.status(400).json({ error: 'Perfil auxiliar só pode ser preservado no usuário existente.' });
+      }
+      if (perfil === 'SUPER_ADMIN' && perfilLogado !== 'SUPER_ADMIN') {
+        return res.status(403).json({ error: 'Apenas SUPER_ADMIN pode definir perfil SUPER_ADMIN.' });
+      }
+      if (String(usuario.perfil || '').toUpperCase() === 'SUPER_ADMIN' && perfilLogado !== 'SUPER_ADMIN') {
+        return res.status(403).json({ error: 'Apenas SUPER_ADMIN pode alterar outro SUPER_ADMIN.' });
+      }
+
+      const podeAlterarSenhas = podeAlterarSenhasFoiInformado
+        ? (req.body.pode_alterar_senhas === 1 || req.body.pode_alterar_senhas === true ? 1 : 0)
+        : (Number(usuario.pode_alterar_senhas) === 1 ? 1 : 0);
+      const abrangencia = abrangenciaFoiInformada
+        ? abrangenciaInformada
+        : UsuarioEmpresaService.normalizarAbrangencia(usuario.empresa_abrangencia);
+
+      if (temPermissoes) {
+        await validarPermissoesParaUsuario(db, id, permissoes, PERMISSOES_DISPONIVEIS);
+      }
+
+      const params = password
+        ? [
+          role, nome, perfil, podeAlterarSenhas, bcrypt.hashSync(password, 10), id
+        ]
+        : [role, nome, perfil, podeAlterarSenhas, id];
+      const sql = password
+        ? `UPDATE usuarios SET role = ?, nome = COALESCE(?, nome), perfil = ?, pode_alterar_senhas = ?, password_hash = ? WHERE id = ?`
+        : `UPDATE usuarios SET role = ?, nome = COALESCE(?, nome), perfil = ?, pode_alterar_senhas = ? WHERE id = ?`;
+      await new Promise((resolve, reject) => {
+        db.run(sql, params, (errUpdate) => (errUpdate ? reject(errUpdate) : resolve()));
+      });
+
+      const detalhesAtualizacao = {
+        nome: nome || usuario.nome || usuario.username,
+        role,
+        perfil,
+        pode_alterar_senhas: podeAlterarSenhas,
+        senha_alterada: !!password,
+        empresa_abrangencia: abrangencia
+      };
       if (!UsuarioEmpresaService.administradorOperacional({ role, perfil })) {
         try {
-          const vinculos = await UsuarioEmpresaService.assegurarVinculosEmpresasAtivas(id, { db });
+          await UsuarioEmpresaService.definirAbrangenciaEmpresa(id, abrangencia, { db });
+          if (abrangencia === 'ESPECIFICAS' && empresasEspecificas) {
+            await sincronizarEmpresasEspecificas(id, empresasEspecificas, { db });
+          }
+          const vinculos = await UsuarioEmpresaService.listarVinculosDoUsuario(id, { db });
           detalhesAtualizacao.empresas_vinculadas = vinculos
-            .map((v) => v && v.empresa_id)
-            .filter((empresaId) => empresaId != null);
+            .filter((v) => Number(v.ativo) === 1)
+            .map((v) => v.empresa_id);
         } catch (errVinculo) {
           console.error('Falha ao garantir vínculos na atualização do usuário:', errVinculo);
           return res.status(500).json({
@@ -917,57 +1143,42 @@ router.put('/usuarios/:id', exigirAdmin, (req, res) => {
         }
       }
 
-      if (role === 'admin') {
-        auditarAcaoUsuario(req, 'atualizar_usuario', id, detalhesAtualizacao);
-        return res.json({
-          message: 'Usuário atualizado com sucesso.',
-          perfil,
-          pode_alterar_senhas: podeAlterarSenhas
+      let permissoesSalvas;
+      try {
+        permissoesSalvas = temPermissoes
+          ? await salvarPermissoesUsuario(db, id, permissoes, PERMISSOES_DISPONIVEIS)
+          : await listarPermissoesUsuario(db, id);
+      } catch (errPermissoes) {
+        console.error('Falha ao salvar permissões do usuário:', errPermissoes);
+        return res.status(permissaoInvalida(errPermissoes) ? 400 : 500).json({
+          error: errPermissoes.message || 'Usuário atualizado, mas não foi possível salvar as permissões.',
+          code: errPermissoes.code || 'PERMISSOES_USUARIO_FALHOU'
         });
       }
 
-      salvarPermissoes(id, permissoes, () => {
-        auditarAcaoUsuario(req, 'atualizar_usuario', id, { ...detalhesAtualizacao, permissoes });
-        res.json({
-          message: 'Usuário atualizado com sucesso.',
-          perfil,
-          pode_alterar_senhas: podeAlterarSenhas,
-          empresas_vinculadas: detalhesAtualizacao.empresas_vinculadas || []
-        });
+      auditarAcaoUsuario(req, 'atualizar_usuario', id, {
+        ...detalhesAtualizacao,
+        permissoes: permissoesSalvas
+      });
+      return res.json({
+        message: 'Usuário atualizado com sucesso.',
+        nome: detalhesAtualizacao.nome,
+        role,
+        perfil,
+        pode_alterar_senhas: podeAlterarSenhas,
+        empresa_abrangencia: abrangencia,
+        permissoes: permissoesSalvas,
+        empresas_vinculadas: detalhesAtualizacao.empresas_vinculadas || []
       });
     };
 
-    if (password && password.length < 4) {
-      return res.status(400).json({ error: 'A senha deve ter pelo menos 4 caracteres.' });
-    }
-
-    if (password) {
-      const hash = bcrypt.hashSync(password, 10);
-
-      db.run(
-        `UPDATE usuarios SET role = ?, perfil = ?, pode_alterar_senhas = ?, password_hash = ? WHERE id = ?`,
-        [role, perfil, podeAlterarSenhas, hash, id],
-        (errUpdate) => {
-          if (errUpdate) {
-            return res.status(500).json({ error: 'Erro ao atualizar usuário.' });
-          }
-
-          finalizar();
-        }
-      );
-    } else {
-      db.run(
-        `UPDATE usuarios SET role = ?, perfil = ?, pode_alterar_senhas = ? WHERE id = ?`,
-        [role, perfil, podeAlterarSenhas, id],
-        (errUpdate) => {
-          if (errUpdate) {
-            return res.status(500).json({ error: 'Erro ao atualizar usuário.' });
-          }
-
-          finalizar();
-        }
-      );
-    }
+    executarAtualizacao().catch((err) => {
+      console.error('Falha ao atualizar usuário:', err);
+      return res.status(permissaoInvalida(err) ? 400 : 500).json({
+        error: err.message || 'Erro ao atualizar usuário.',
+        code: err.code || 'ATUALIZACAO_USUARIO_FALHOU'
+      });
+    });
   });
 });
 
@@ -1004,6 +1215,135 @@ router.patch('/usuarios/:id/desativar', verificarToken, exigirSuperAdmin, (req, 
   );
 });
 
+/* ---------------- Sprint 01 — abrangência e permissões por empresa --- */
+
+router.get('/usuarios/:id/abrangencia-empresa', exigirAdmin, async (req, res) => {
+  try {
+    const out = await UsuarioEmpresaService.obterAbrangenciaEmpresa(req.params.id, { db });
+    const vinculos = await UsuarioEmpresaService.listarVinculosDoUsuario(req.params.id, { db });
+    return res.json({
+      ...out,
+      empresas: vinculos.filter((v) => Number(v.ativo) === 1).map((v) => v.empresa_id)
+    });
+  } catch (err) {
+    return responderErroVinculo(res, err);
+  }
+});
+
+router.put('/usuarios/:id/abrangencia-empresa', exigirAdmin, async (req, res) => {
+  try {
+    const modo = req.body && (req.body.modo != null ? req.body.modo : req.body.empresa_abrangencia);
+    if (!UsuarioEmpresaService.ABRANGENCIAS_EMPRESA.includes(String(modo || '').trim().toUpperCase())) {
+      return res.status(400).json({
+        error: "Abrangência deve ser 'TODAS' ou 'ESPECIFICAS'.",
+        code: 'ABRANGENCIA_INVALIDA'
+      });
+    }
+    const out = await UsuarioEmpresaService.definirAbrangenciaEmpresa(req.params.id, modo, { db });
+    return res.json(out);
+  } catch (err) {
+    return responderErroVinculo(res, err);
+  }
+});
+
+router.get('/usuarios/:id/empresas/:empresaId/permissoes', exigirAdmin, exigirContexto, async (req, res) => {
+  try {
+    const empresaId = exigirEmpresaAlvoDoContexto(req.empresaId, req.params.empresaId);
+    const out = await UsuarioEmpresaService.listarPermissoesEmpresa(
+      req.params.id,
+      { empresaId },
+      { db }
+    );
+    return res.json(out);
+  } catch (err) {
+    return responderErroVinculo(res, err);
+  }
+});
+
+router.put('/usuarios/:id/empresas/:empresaId/permissoes', exigirAdmin, exigirContexto, async (req, res) => {
+  try {
+    const empresaId = exigirEmpresaAlvoDoContexto(req.empresaId, req.params.empresaId);
+    const out = await UsuarioEmpresaService.definirPermissoesEmpresa(
+      req.params.id,
+      { empresaId },
+      req.body && req.body.permissoes,
+      { db }
+    );
+    return res.json(out);
+  } catch (err) {
+    return responderErroVinculo(res, err);
+  }
+});
+
+router.put('/usuarios/:id/empresas/permissoes', exigirAdmin, exigirContexto, async (req, res) => {
+  try {
+    const lote = req.body && (req.body.empresas || req.body.lote);
+    if (!Array.isArray(lote) || lote.length === 0) {
+      return res.status(400).json({
+        error: 'O lote de permissões empresariais deve conter pelo menos uma empresa.',
+        code: 'LOTE_PERMISSOES_EMPRESA_INVALIDO'
+      });
+    }
+    for (const item of lote) {
+      exigirEmpresaAlvoDoContexto(req.empresaId, item && item.empresaId);
+    }
+    const out = await UsuarioEmpresaService.definirLotePermissoesEmpresa(
+      req.params.id,
+      lote,
+      { db }
+    );
+    return res.json(out);
+  } catch (err) {
+    return responderErroVinculo(res, err);
+  }
+});
+
+router.put('/usuarios/:id/empresas/:empresaId/permissoes/:permissao', exigirAdmin, exigirContexto, async (req, res) => {
+  try {
+    const empresaId = exigirEmpresaAlvoDoContexto(req.empresaId, req.params.empresaId);
+    const corpo = req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+      ? req.body
+      : null;
+    if (!corpo) {
+      return res.status(400).json({
+        error: 'permitido deve ser 0, 1, false ou true.',
+        code: 'PERMISSAO_EMPRESA_VALOR_INVALIDO'
+      });
+    }
+    const possuiPermitido = Object.prototype.hasOwnProperty.call(corpo, 'permitido');
+    const possuiAtivo = Object.prototype.hasOwnProperty.call(corpo, 'ativo');
+    if (possuiPermitido && possuiAtivo) {
+      return res.status(400).json({
+        error: 'Informe permitido ou ativo, não ambos.',
+        code: 'PERMISSAO_EMPRESA_VALOR_AMBIGUO'
+      });
+    }
+    if (!possuiPermitido && !possuiAtivo) {
+      return res.status(400).json({
+        error: 'permitido deve ser 0, 1, false ou true.',
+        code: 'PERMISSAO_EMPRESA_VALOR_INVALIDO'
+      });
+    }
+    const permitido = possuiPermitido ? corpo.permitido : corpo.ativo;
+    if (permitido !== 0 && permitido !== 1 && permitido !== false && permitido !== true) {
+      return res.status(400).json({
+        error: 'permitido deve ser 0, 1, false ou true.',
+        code: 'PERMISSAO_EMPRESA_VALOR_INVALIDO'
+      });
+    }
+    const out = await UsuarioEmpresaService.definirPermissaoEmpresa(
+      req.params.id,
+      { empresaId },
+      req.params.permissao,
+      permitido,
+      { db }
+    );
+    return res.json(out);
+  } catch (err) {
+    return responderErroVinculo(res, err);
+  }
+});
+
 router.patch('/usuarios/:id/ativar', verificarToken, exigirSuperAdmin, (req, res) => {
   const idUsuario = req.params.id;
   const perfilLogado = String(req.user?.perfil || '').toUpperCase();
@@ -1032,19 +1372,17 @@ router.patch('/usuarios/:id/ativar', verificarToken, exigirSuperAdmin, (req, res
 
           let empresasVinculadas = [];
           try {
+            // Sprint 01 — reativação não faz auto-vínculo implícito: ESPECÍFICAS
+            // sem seleção permanece bloqueada até autorização explícita; TODAS
+            // não depende de vínculo. Reporta apenas vínculos já existentes.
             if (usuarioAtivo && !UsuarioEmpresaService.administradorOperacional(usuarioAtivo)) {
-              const vinculos = await UsuarioEmpresaService.assegurarVinculosEmpresasAtivas(
-                idUsuario,
-                { db }
-              );
-              empresasVinculadas = vinculos.map((v) => v && v.empresa_id).filter(Boolean);
+              const vinculos = await UsuarioEmpresaService.listarVinculosDoUsuario(idUsuario, { db });
+              empresasVinculadas = vinculos
+                .filter((v) => Number(v.ativo) === 1)
+                .map((v) => v.empresa_id);
             }
           } catch (errVinculo) {
-            console.error('Falha ao vincular empresas na reativação:', errVinculo);
-            return res.status(500).json({
-              erro: 'Usuário reativado, mas sem vínculo de empresa. Tente novamente.',
-              code: 'VINCULO_EMPRESA_FALHOU'
-            });
+            console.error('Falha ao consultar vínculos na reativação:', errVinculo);
           }
 
           auditarAcaoUsuario(req, 'reativar_usuario', idUsuario, {
@@ -1194,6 +1532,47 @@ router.post('/usuarios/alterar-senha', verificarToken, async (req, res) => {
 });
 
 // Rota para obter perfil do usuário logado
+router.get('/sessao', verificarToken, (req, res) => {
+  const usuarioId = req.user?.id || req.user?.usuario_id;
+  if (!usuarioId) {
+    return res.status(401).json({ sucesso: false, code: 'SESSAO_INVALIDA' });
+  }
+
+  db.get(
+    'SELECT id, username, nome, role, COALESCE(perfil, \'USUARIO\') AS perfil FROM usuarios WHERE id = ? AND COALESCE(ativo, 1) = 1',
+    [usuarioId],
+    (err, usuario) => {
+      if (err) return res.status(500).json({ sucesso: false, error: 'Erro ao verificar sessão.' });
+      if (!usuario) return res.status(401).json({ sucesso: false, code: 'SESSAO_INVALIDA' });
+
+      buscarPermissoesUsuario(usuario.id, (erroPermissoes, permissoes) => {
+        if (erroPermissoes) {
+          return res.status(500).json({ sucesso: false, error: 'Erro ao carregar permissões.' });
+        }
+        const perfil = String(usuario.perfil || 'USUARIO').trim().toUpperCase();
+        const role = String(usuario.role || '').trim().toLowerCase();
+        const administrativo = role === 'admin' || ['SUPER_ADMIN', 'ADMIN'].includes(perfil);
+        const permissoesEfetivas = administrativo
+          ? PERMISSOES_DISPONIVEIS
+          : (Array.isArray(permissoes) ? permissoes : []);
+
+        res.json({
+          sucesso: true,
+          usuario: {
+            id: usuario.id,
+            usuario_id: usuario.id,
+            username: usuario.username,
+            nome: usuario.nome || usuario.username,
+            role: usuario.role,
+            perfil,
+            permissoes: permissoesEfetivas
+          }
+        });
+      });
+    }
+  );
+});
+
 router.get('/meu-perfil', verificarToken, (req, res) => {
   const usuarioId = req.user?.id;
 
@@ -1242,26 +1621,6 @@ router.get('/usuarios/:id/relatorio', verificarToken, exigirAdmin, async (req, r
     res.status(500).json({ error: 'Erro ao gerar relatório do usuário.' });
   }
 });
-
-function salvarPermissoes(usuarioId, permissoes, callback) {
-  const permissoesValidas = permissoes.filter(p => PERMISSOES_DISPONIVEIS.includes(p));
-
-  db.serialize(() => {
-    db.run(`DELETE FROM usuario_permissoes WHERE usuario_id = ?`, [usuarioId]);
-
-    const stmt = db.prepare(`
-      INSERT OR REPLACE INTO usuario_permissoes 
-      (usuario_id, permissao, permitido) 
-      VALUES (?, ?, 1)
-    `);
-
-    permissoesValidas.forEach(p => {
-      stmt.run(usuarioId, p);
-    });
-
-    stmt.finalize(() => callback && callback());
-  });
-}
 
 module.exports = {
   router,

@@ -1,5 +1,5 @@
 {
-  "digestValue": "xpJuz1suGiYx1Pz5pIimdxvUpT0=",
+  "digestValue": "Lo09mfGPfps+pG/vjcpr88BiVvo=",
   "temSignatureValue": true,
   "temC14N": true,
   "temReference": true,
@@ -8,7 +8,7 @@
     "ok": false,
     "status": "XSD_FERRAMENTA_INDISPONIVEL",
     "erros": [
-      "Traceback (most recent call last):\r\n  File \"<string>\", line 2, in <module>\r\n    from lxml import etree\r\nModuleNotFoundError: No module named 'lxml'\r\n"
+      "Python n�o foi encontrado; executar sem argumentos para instalar do Microsoft Store ou desabilitar este atalho em Configura��es > Aplicativos > Configura��es avan�adas do aplicativo > Aliases de execu��o do aplicativo.\r\n"
     ]
   },
   "vTroco": 22,

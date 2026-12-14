@@ -50,6 +50,7 @@ function close(db) {
 
 async function base() {
   const db = await open();
+  await run(db, 'CREATE TABLE clientes (id INTEGER PRIMARY KEY, nome TEXT)');
   await run(db, `CREATE TABLE pedidos (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     codigo TEXT, data_pedido TEXT, cliente_id INTEGER, total REAL DEFAULT 0,
@@ -137,6 +138,7 @@ describe('concorrência e idempotência', () => {
     try {
       await run(a, 'PRAGMA busy_timeout = 8000');
       await run(b, 'PRAGMA busy_timeout = 8000');
+      await run(a, 'CREATE TABLE clientes (id INTEGER PRIMARY KEY, nome TEXT)');
       await garantirSchemaMesas(a);
       const livre = await mesa(a, 1, 8);
       const disputas = await Promise.allSettled([

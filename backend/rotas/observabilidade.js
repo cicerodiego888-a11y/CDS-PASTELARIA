@@ -213,9 +213,9 @@ router.get('/alerts', exigirSuperAdminObs, (req, res) => {
 });
 
 /**
- * POST /api/observabilidade/rum
+ * POST /api/observabilidade/rum — observe-only (público; não exige recurso).
  */
-router.post('/rum', (req, res) => {
+function postRum(req, res) {
   try {
     const user = req.user || {};
     const result = ingestRumBatch(req.body || {}, {
@@ -235,6 +235,9 @@ router.post('/rum', (req, res) => {
       erro: err && err.message ? err.message : 'rum_ingest_error'
     });
   }
-});
+}
+
+router.post('/rum', postRum);
 
 module.exports = router;
+module.exports.postRum = postRum;

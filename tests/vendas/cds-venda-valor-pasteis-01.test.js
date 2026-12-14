@@ -98,6 +98,33 @@ async function prepararCatalogo() {
     quantidade REAL, preco_unitario REAL, subtotal REAL
   )`);
   await run(db, 'INSERT INTO empresas (id) VALUES (1)');
+  await run(db, `CREATE TABLE origens_venda (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    empresa_id INTEGER NOT NULL,
+    codigo TEXT NOT NULL,
+    nome TEXT NOT NULL,
+    ativo INTEGER NOT NULL DEFAULT 1,
+    sistema INTEGER NOT NULL DEFAULT 0,
+    criado_em TEXT NOT NULL,
+    atualizado_em TEXT NOT NULL,
+    UNIQUE(empresa_id, codigo)
+  )`);
+  const agoraOrigem = new Date().toISOString();
+  for (const seed of [
+    ['01', 'LOJA FÍSICA'],
+    ['02', 'IFOOD'],
+    ['03', 'CARDÁPIO ONLINE'],
+    ['04', 'WHATSAPP'],
+    ['05', 'DELIVERY PRÓPRIO']
+  ]) {
+    await run(
+      db,
+      `INSERT INTO origens_venda
+        (empresa_id, codigo, nome, ativo, sistema, criado_em, atualizado_em)
+       VALUES (1, ?, ?, 1, 1, ?, ?)`,
+      [seed[0], seed[1], agoraOrigem, agoraOrigem]
+    );
+  }
   await run(db, `INSERT INTO categorias (id, nome) VALUES
     (43, 'Pasteis'), (44, 'Refrigerantes')`);
   await run(db, `INSERT INTO produtos (
@@ -232,7 +259,7 @@ test('adaptador encaminha ao handoff PDV sem duplicar motor de vendas/composiç�
       db,
       empresaId: 1,
       valorTotal: 30.97,
-      quantidadePasteis: 2,
+      quantidadePasteis: 2, codigoOrigem: '02',
       chaveIdempotencia: 'chave-vv-1'
     }, {
       criarCotadorPreco: async () => ({
@@ -310,7 +337,7 @@ test('CDS-03: R$ 64,90 + 2 pastéis — integridade total/itens e composição',
       db,
       empresaId: 1,
       valorTotal: valor,
-      quantidadePasteis: qtd,
+      quantidadePasteis: qtd, codigoOrigem: '02',
       chaveIdempotencia: 'chave-vv-6490'
     }, {
       criarCotadorPreco: async () => ({
@@ -379,13 +406,13 @@ test('entradas inválidas são rejeitadas sem criar pedido', async () => {
   try {
     await assert.rejects(
       () => iniciarVendaPorValorPasteis({
-        db, empresaId: 1, valorTotal: 0, quantidadePasteis: 2
+        db, empresaId: 1, valorTotal: 0, quantidadePasteis: 2, codigoOrigem: '02'
       }, { receberEntrada: async () => { receberChamado = true; } }),
       (err) => err && err.codigo === 'VALOR_TOTAL_INVALIDO'
     );
     await assert.rejects(
       () => iniciarVendaPorValorPasteis({
-        db, empresaId: 1, valorTotal: 30.97, quantidadePasteis: 0
+        db, empresaId: 1, valorTotal: 30.97, quantidadePasteis: 0, codigoOrigem: '02'
       }, { receberEntrada: async () => { receberChamado = true; } }),
       (err) => err && err.codigo === 'QUANTIDADE_PASTEIS_INVALIDA'
     );
@@ -394,7 +421,7 @@ test('entradas inválidas são rejeitadas sem criar pedido', async () => {
         db,
         empresaId: 1,
         valorTotal: 10,
-        quantidadePasteis: 2
+        quantidadePasteis: 2, codigoOrigem: '02'
       }, {
         criarCotadorPreco: async () => ({
           cotar: (q) => ({ subtotalCentavos: Math.round(8.99 * q * 100), precoUnitarioInterno: 8.99 })
@@ -434,10 +461,10 @@ test('repetição com mesma chave não cria segundo pedido (idempotência da ent
       obterModoEstoqueEmpresa: async () => ({ modo: 'AUTOMATICO' })
     };
     const a = await iniciarVendaPorValorPasteis({
-      db, empresaId: 1, valorTotal: 30.97, quantidadePasteis: 2, chaveIdempotencia: 'same'
+      db, empresaId: 1, valorTotal: 30.97, quantidadePasteis: 2, codigoOrigem: '02', chaveIdempotencia: 'same'
     }, deps);
     const b = await iniciarVendaPorValorPasteis({
-      db, empresaId: 1, valorTotal: 30.97, quantidadePasteis: 2, chaveIdempotencia: 'same'
+      db, empresaId: 1, valorTotal: 30.97, quantidadePasteis: 2, codigoOrigem: '02', chaveIdempotencia: 'same'
     }, deps);
     assert.equal(a.pedido_id, b.pedido_id);
     assert.equal(b.pedido_repetido, true);
@@ -452,7 +479,7 @@ test('respeita modo de estoque AUTOMATICO e MANUAL na resposta (sem nova regra)'
   try {
     await EmpresaModoEstoqueService.salvarModoEstoqueEmpresa(db, 1, 'MANUAL');
     const out = await iniciarVendaPorValorPasteis({
-      db, empresaId: 1, valorTotal: 30.97, quantidadePasteis: 2
+      db, empresaId: 1, valorTotal: 30.97, quantidadePasteis: 2, codigoOrigem: '02'
     }, {
       criarCotadorPreco: async () => ({
         cotar: (q) => ({ subtotalCentavos: Math.round(8.99 * q * 100), precoUnitarioInterno: 8.99 })
@@ -490,7 +517,7 @@ async function venderPorValor(db, pedidoId, valor, quantidade) {
     db,
     empresaId: 1,
     valorTotal: valor,
-    quantidadePasteis: quantidade
+    quantidadePasteis: quantidade, codigoOrigem: '02'
   }, {
     criarCotadorPreco: async () => ({
       cotar: (qtd) => ({
@@ -667,10 +694,10 @@ test('CDS-COMPOSICAO-VALOR-DISTRIBUICAO-01: reabertura não duplica linha nem de
       obterModoEstoqueEmpresa: async () => ({ modo: 'AUTOMATICO' })
     };
     const primeira = await iniciarVendaPorValorPasteis({
-      db, empresaId: 1, valorTotal: 61.98, quantidadePasteis: 2
+      db, empresaId: 1, valorTotal: 61.98, quantidadePasteis: 2, codigoOrigem: '02'
     }, deps);
     const segunda = await iniciarVendaPorValorPasteis({
-      db, empresaId: 1, valorTotal: 61.98, quantidadePasteis: 2
+      db, empresaId: 1, valorTotal: 61.98, quantidadePasteis: 2, codigoOrigem: '02'
     }, deps);
     const linhas = await all(
       db,

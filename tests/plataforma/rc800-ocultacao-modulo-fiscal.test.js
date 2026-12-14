@@ -113,9 +113,11 @@ describe('RC8.0.0 — UI ERP Comercial (gates)', () => {
 
   it('dashboard não mantém cards fiscais "N/A" — só renderiza se contratado', () => {
     const dash = read('frontend/erp/js/dashboard-command.js');
+    const page = read('frontend/erp/pages/dashboard.html');
     assert.match(dash, /fiscalHabilitado|implantacaoPermiteFiscal/);
     assert.match(dash, /if \(fiscalOk\) \{/);
-    assert.match(dash, /fiscalOk && \{[\s\S]*label: 'Fiscal'/);
+    assert.match(dash, /DashboardOperationCard\(\s*'ccOpFiscal'/);
+    assert.doesNotMatch(page, /Saúde da plataforma|ccHealthGrid/);
   });
 
   it('histórico de vendas não oferece botões fiscais sem módulo', () => {

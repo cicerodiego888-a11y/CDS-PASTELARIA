@@ -20,6 +20,11 @@
 
   const MSG_REDE = 'Sem conexão com o servidor. A operação não foi confirmada: confira a situação da mesa antes de repetir.';
   const CAMINHO = '/mobile-mesas/';
+  function temPermissaoMobile(permissao) {
+    return typeof globalThis.temPermissaoIndividual === 'function'
+      ? globalThis.temPermissaoIndividual(permissao)
+      : false;
+  }
 
   function escapar(valor) {
     return String(valor == null ? '' : valor)
@@ -54,6 +59,26 @@
     if (estado === 'EM_PREPARACAO') return 'Em preparação';
     if (estado === 'CONCLUIDO') return 'Concluído';
     return 'Não enviado';
+  }
+
+  function pedidoComercialAberto(pedido) {
+    const status = String(pedido && pedido.status || '').toUpperCase();
+    return ['PEDIDO', 'ABERTO', 'EM_SEPARACAO'].includes(status);
+  }
+
+  function preparacaoJaEntregue(pedido) {
+    const prep = (pedido && pedido.preparacao) || {};
+    const estado = prep.estado || (prep.classificacao === 'CONCLUIDO' ? 'CONCLUIDO' : 'NAO_ENVIADO');
+    if (estado === 'CONCLUIDO') return true;
+    return String((pedido && pedido.retirada_estado) || '').toUpperCase() === 'RETIRADA';
+  }
+
+  function pedidoAguardandoPagamento(pedido) {
+    return pedidoComercialAberto(pedido) && preparacaoJaEntregue(pedido);
+  }
+
+  function atendimentoAguardandoPagamento(pedidos) {
+    return (pedidos || []).some(pedidoAguardandoPagamento);
   }
 
   function rotuloClassificacao(classificacao) {
@@ -138,6 +163,11 @@
         ? ` <span class="mm-prep mm-prep--${escapar(String(prep.classificacao || '').toLowerCase())}">${escapar(rotuloClassificacao(prep.classificacao))}</span>`
         : '';
       const acao = conf.acaoDoPedido(pedido);
+      const avisoPagamento = pedidoAguardandoPagamento(pedido)
+        ? '<p class="mm-aviso-pagamento">Retirado na cozinha. Aguardando pagamento no PDV para liberar a mesa.</p>'
+        : (pedidoComercialAberto(pedido)
+          ? '<p class="mm-aviso-pagamento">Pedido em aberto: a mesa só libera após faturar no PDV ou cancelar.</p>'
+          : '');
       return `
         <article class="mm-pedido" data-pedido-card="${escapar(pedido.id)}">
           <strong>${escapar(pedido.codigo || ('Pedido ' + pedido.id))}</strong>
@@ -146,6 +176,7 @@
           <div>Envio ${escapar(prep.enviado_em || '—')}</div>
           <div>Tempo ${escapar(tempo)}</div>
           ${pedido.total != null ? `<div>Total ${dinheiro(pedido.total)}</div>` : ''}
+          ${avisoPagamento}
           ${permitirAbrir ? `<button type="button" class="mp-btn" data-acao="pedido" data-pedido-id="${escapar(pedido.id)}">${escapar(acao.rotulo)}</button>` : ''}
         </article>`;
     }).join('');
@@ -162,6 +193,7 @@
     const ativa = !(mesa && mesa.ativo === false);
     let corpo = '';
     if (situacao === 'LIVRE') {
+      const podeAbrirAtendimento = temPermissaoMobile('mesas_abrir_atendimento');
       const sugestoes = (estado.clientesSugestoes || []).map((cliente) => `
         <button type="button" data-acao="selecionar-cliente" data-cliente-id="${escapar(cliente.id)}" data-cliente-nome="${escapar(cliente.nome)}">${escapar(cliente.nome || `Cliente nº ${cliente.id}`)}</button>`).join('');
       corpo = ativa ? `
@@ -170,7 +202,7 @@
         <input id="mm-cliente" class="mp-campo" type="search" value="${escapar(estado.clienteNome)}" placeholder="Nome, CPF ou telefone" autocomplete="off" enterkeyhint="search">
         <div class="mm-sugestoes" id="mm-sugestoes">${sugestoes}</div>
         <p class="mp-ajuda" id="mm-cliente-ajuda" role="status">${escapar(estado.clienteBuscaStatus || (estado.clienteId ? `Cliente selecionado: ${estado.clienteNome}` : 'Opcional. Escolha um cliente cadastrado ou informe um nome para o pedido.'))}</p>
-        <div class="mm-acoes"><button type="button" class="mp-btn mp-btn-primario" data-acao="abrir">Abrir atendimento</button></div>`
+        <div class="mm-acoes">${podeAbrirAtendimento ? '<button type="button" class="mp-btn mp-btn-primario" data-acao="abrir">Abrir atendimento</button>' : '<p class="mp-ajuda">Sem permissão para abrir atendimento.</p>'}</div>`
         : '<p>Mesa desativada. O atendimento não pode ser aberto.</p>';
     } else if (situacao === 'FECHAMENTO') {
       corpo = `
@@ -179,13 +211,18 @@
         <h2>Pedidos do atendimento</h2>
         ${blocoPedidos(estado.pedidos, false)}`;
     } else {
+      const podeLancarPedido = temPermissaoMobile('pedidos_criar');
+      const podeTransferirAtendimento = temPermissaoMobile('mesas_transferir_atendimento');
       const livres = p.mesasLivres(estado.itens, estado.mesaSelecionadaId);
       const destino = livres.find((item) => String(item.id) === String(estado.destinoId));
       const opcoesDestino = livres.map((item) => `<option value="${escapar(item.id)}"${String(item.id) === String(estado.destinoId) ? ' selected' : ''}>Mesa ${escapar(p.numeroMesa(item.numero))}</option>`).join('');
       corpo = `
         ${blocoAtendimento(atendimento, instante)}
+        ${atendimentoAguardandoPagamento(estado.pedidos)
+          ? '<p class="mm-aviso" role="status">Itens já retirados. A mesa continua ocupada até o pagamento no PDV (caixa) ou o cancelamento do pedido.</p>'
+          : ''}
         <div class="mm-acoes">
-          ${ativa ? '<button type="button" class="mp-btn mp-btn-primario" data-acao="lancar">Lançar pedido</button>' : ''}
+          ${ativa && podeLancarPedido ? '<button type="button" class="mp-btn mp-btn-primario" data-acao="lancar">Lançar pedido</button>' : ''}
         </div>
         <h2>Pedidos do atendimento</h2>
         ${blocoPedidos(estado.pedidos, true)}
@@ -196,7 +233,7 @@
           ${opcoesDestino}
         </select>
         ${destino ? `<p>Transferir da mesa ${escapar(numero)} para a mesa ${escapar(p.numeroMesa(destino.numero))}.</p>
-          <button type="button" class="mp-btn mp-btn-primario" data-acao="transferir">Confirmar transferência</button>` : (livres.length ? '' : '<p class="mm-vazio">Não há outra mesa livre nesta empresa.</p>')}`;
+          ${podeTransferirAtendimento ? '<button type="button" class="mp-btn mp-btn-primario" data-acao="transferir">Confirmar transferência</button>' : '<p class="mm-vazio">Sem permissão para transferir atendimento.</p>'}` : (livres.length ? '' : '<p class="mm-vazio">Não há outra mesa livre nesta empresa.</p>')}`;
     }
     return `
       <div class="mm-titulo">
@@ -205,6 +242,188 @@
       </div>
       ${htmlAvisos(estado, opcoes && opcoes.rede)}
       ${corpo}`;
+  }
+
+  function htmlOperacoesRestritas(estado, permissoes) {
+    const aberturas = estado.mesasAbertura.map((mesa) => `
+      <button type="button" class="mm-card mm-card--livre" data-acao="operacional-abrir" data-mesa-id="${escapar(mesa.id)}">
+        <span class="mm-card__numero">Mesa ${escapar(painel().numeroMesa(mesa.numero))}</span>
+        <span class="mm-card__texto">Disponível para abertura</span>
+      </button>`).join('');
+    const destinos = estado.transferencia
+      ? estado.transferencia.destinos.map((mesa) => `
+        <option value="${escapar(mesa.id)}"${String(mesa.id) === String(estado.destinoId) ? ' selected' : ''}>
+          Mesa ${escapar(painel().numeroMesa(mesa.numero))}
+        </option>`).join('')
+      : '';
+    const encerramento = estado.encerramento
+      ? `<div class="mm-bloco">
+          <p>Mesa ${escapar(painel().numeroMesa(estado.encerramento.numero))} — ${escapar(rotuloSituacao(estado.encerramento.situacao))}</p>
+          <button type="button" class="mp-btn mp-btn-primario" data-acao="operacional-encerrar" data-mesa-id="${escapar(estado.encerramento.id)}">Encerrar atendimento</button>
+        </div>`
+      : '';
+    const secoes = [
+      permissoes.abrir ? `<section class="mm-operacao">
+        <h2>Abrir atendimento</h2>
+        <p>Somente mesas disponíveis para abertura nesta empresa.</p>
+        <div class="mm-grade">${aberturas || '<p class="mm-vazio">Não há mesas disponíveis para abertura.</p>'}</div>
+      </section>` : '',
+      permissoes.pedido ? `<section class="mm-operacao">
+        <h2>Lançar pedido</h2>
+        <p>Informe o número da mesa com atendimento aberto.</p>
+        <label class="mp-label" for="mm-operacional-pedido-numero">Número da mesa</label>
+        <input id="mm-operacional-pedido-numero" class="mp-campo" inputmode="numeric" value="${escapar(estado.numeroPedido)}">
+        <button type="button" class="mp-btn mp-btn-primario" data-acao="operacional-pedido">Continuar para o pedido</button>
+      </section>` : '',
+      permissoes.transferir ? `<section class="mm-operacao">
+        <h2>Transferir atendimento</h2>
+        <p>Informe a mesa de origem. Serão mostrados somente destinos livres nesta empresa.</p>
+        <label class="mp-label" for="mm-operacional-transferencia-origem">Mesa de origem</label>
+        <input id="mm-operacional-transferencia-origem" class="mp-campo" inputmode="numeric" value="${escapar(estado.numeroOrigem)}">
+        <button type="button" class="mp-btn" data-acao="operacional-buscar-destinos">Consultar destinos</button>
+        ${estado.transferencia ? `<label class="mp-label" for="mm-operacional-transferencia-destino">Mesa de destino</label>
+          <select id="mm-operacional-transferencia-destino" class="mp-campo">
+            <option value="">Selecione</option>${destinos}
+          </select>
+          ${estado.transferencia.destinos.length
+            ? '<button type="button" class="mp-btn mp-btn-primario" data-acao="operacional-transferir">Confirmar transferência</button>'
+            : '<p class="mm-vazio">Não há destinos disponíveis.</p>'}` : ''}
+      </section>` : '',
+      permissoes.encerrar ? `<section class="mm-operacao">
+        <h2>Encerrar atendimento</h2>
+        <p>Informe uma mesa específica. O servidor valida se o atendimento pode ser encerrado.</p>
+        <label class="mp-label" for="mm-operacional-encerrar-numero">Número da mesa</label>
+        <input id="mm-operacional-encerrar-numero" class="mp-campo" inputmode="numeric" value="${escapar(estado.numeroEncerramento)}">
+        <button type="button" class="mp-btn" data-acao="operacional-buscar-encerramento">Consultar mesa</button>
+        ${encerramento}
+      </section>` : ''
+    ].filter(Boolean).join('');
+    return `<h1>Operações de Mesas</h1>
+      ${htmlAvisos(estado, false)}
+      ${secoes || '<p class="mm-vazio">Não há fluxos de operação disponíveis neste módulo para suas permissões.</p>'}`;
+  }
+
+  async function iniciarOperacoesRestritas(global, host, rede) {
+    const permissoes = {
+      abrir: temPermissaoMobile('mesas_abrir_atendimento'),
+      pedido: temPermissaoMobile('pedidos_criar'),
+      transferir: temPermissaoMobile('mesas_transferir_atendimento'),
+      encerrar: temPermissaoMobile('mesas_encerrar_atendimento')
+    };
+    const estado = {
+      aviso: '',
+      sucesso: '',
+      mesasAbertura: [],
+      numeroPedido: '',
+      numeroOrigem: '',
+      destinoId: '',
+      transferencia: null,
+      numeroEncerramento: '',
+      encerramento: null
+    };
+    const render = () => { host.innerHTML = htmlOperacoesRestritas(estado, permissoes); };
+    const executar = async (acao) => {
+      estado.aviso = '';
+      estado.sucesso = '';
+      try {
+        await acao();
+      } catch (err) {
+        if (err.autenticacao) {
+          global.location.replace('/login?next=' + CAMINHO.replace(/\/$/, ''));
+          return;
+        }
+        estado.aviso = err.message || 'Não foi possível concluir a consulta.';
+      }
+      render();
+    };
+    const carregarAberturas = () => executar(async () => {
+      const resultado = await rede.requisitar('GET', '/mesas/operacoes/abertura');
+      estado.mesasAbertura = Array.isArray(resultado.itens) ? resultado.itens : [];
+    });
+
+    host.addEventListener('input', (evento) => {
+      if (evento.target.id === 'mm-operacional-pedido-numero') estado.numeroPedido = evento.target.value;
+      if (evento.target.id === 'mm-operacional-transferencia-origem') {
+        estado.numeroOrigem = evento.target.value;
+        estado.transferencia = null;
+      }
+      if (evento.target.id === 'mm-operacional-encerrar-numero') {
+        estado.numeroEncerramento = evento.target.value;
+        estado.encerramento = null;
+      }
+    });
+    host.addEventListener('change', (evento) => {
+      if (evento.target.id === 'mm-operacional-transferencia-destino') {
+        estado.destinoId = evento.target.value;
+      }
+    });
+    host.addEventListener('click', (evento) => {
+      const alvo = evento.target.closest('[data-acao]');
+      if (!alvo || !host.contains(alvo)) return;
+      const acao = alvo.getAttribute('data-acao');
+      if (acao === 'operacional-abrir') {
+        executar(async () => {
+          const mesaId = Number(alvo.getAttribute('data-mesa-id'));
+          await rede.requisitar('POST', `/mesas/${mesaId}/atendimento`, {}, novaChave(global));
+          global.location.assign(destinoNovoPedidoMesa(global, mesaId));
+        });
+      } else if (acao === 'operacional-pedido') {
+        executar(async () => {
+          const numero = String(estado.numeroPedido || '').trim();
+          const mesa = await rede.requisitar('GET', `/mesas/operacoes/pedido?numero=${encodeURIComponent(numero)}`);
+          global.location.assign(destinoNovoPedidoMesa(global, mesa.id));
+        });
+      } else if (acao === 'operacional-buscar-destinos') {
+        executar(async () => {
+          const numero = String(estado.numeroOrigem || '').trim();
+          estado.transferencia = await rede.requisitar(
+            'GET',
+            `/mesas/operacoes/transferencia/destinos?numero=${encodeURIComponent(numero)}`
+          );
+          estado.destinoId = '';
+        });
+      } else if (acao === 'operacional-transferir') {
+        executar(async () => {
+          if (!estado.transferencia || !estado.destinoId) throw new Error('Selecione uma mesa de destino.');
+          await rede.requisitar(
+            'POST',
+            `/mesas/${estado.transferencia.mesa_origem.id}/atendimento/transferir`,
+            { mesa_destino_id: Number(estado.destinoId) },
+            novaChave(global)
+          );
+          estado.transferencia = null;
+          estado.destinoId = '';
+          estado.sucesso = 'Atendimento transferido.';
+        });
+      } else if (acao === 'operacional-buscar-encerramento') {
+        executar(async () => {
+          const numero = String(estado.numeroEncerramento || '').trim();
+          estado.encerramento = await rede.requisitar(
+            'GET',
+            `/mesas/operacoes/encerramento?numero=${encodeURIComponent(numero)}`
+          );
+        });
+      } else if (acao === 'operacional-encerrar') {
+        executar(async () => {
+          if (typeof global.confirm === 'function'
+            && !global.confirm('Encerrar o atendimento desta mesa?')) return;
+          await rede.requisitar(
+            'POST',
+            `/mesas/${Number(alvo.getAttribute('data-mesa-id'))}/atendimento/encerrar`,
+            {},
+            novaChave(global)
+          );
+          estado.encerramento = null;
+          estado.sucesso = 'Atendimento encerrado.';
+        });
+      }
+    });
+    if (permissoes.abrir) {
+      const resultado = await rede.requisitar('GET', '/mesas/operacoes/abertura');
+      estado.mesasAbertura = Array.isArray(resultado.itens) ? resultado.itens : [];
+    }
+    render();
+    return { estado, render, operacional: true };
   }
 
   function htmlConferencia(vista) {
@@ -233,17 +452,21 @@
       acoes = `<p>O pedido está ${escapar(status)}. Esta tela não altera itens nem reenvia à preparação.</p>`;
     } else if (status === 'FATURADO') {
       acoes = `<p>O pedido está FATURADO e não pode ser editado.</p>
-        <p>${kdsConfirmado ? 'Envio ao KDS confirmado.' : 'Envio ao KDS não confirmado.'}</p>
+        <p>${kdsConfirmado ? 'Despacho ao KDS registrado.' : 'Despacho ao KDS não confirmado.'}</p>
         ${despacho.codigo ? `<p>Código do despacho: ${escapar(despacho.codigo)}</p>` : ''}
         ${despacho.mensagem ? `<p>${escapar(despacho.mensagem)}</p>` : ''}
-        ${!kdsConfirmado ? `<button type="button" class="mp-btn mp-btn-primario" data-acao="enviar"${estado.emCurso ? ' disabled' : ''}>${estado.emCurso ? 'Enviando…' : (enviada ? 'Reprocessar envio ao KDS' : 'Enviar para cozinha (KDS)')}</button>` : ''}`;
+        ${!kdsConfirmado && temPermissaoMobile('pedidos_enviar_cozinha') ? `<button type="button" class="mp-btn mp-btn-primario" data-acao="enviar"${estado.emCurso ? ' disabled' : ''}>${estado.emCurso ? 'Enviando…' : (enviada ? 'Reprocessar envio ao KDS' : 'Enviar para cozinha (KDS)')}</button>` : ''}`;
     } else if (enviada) {
       const pdv = vista.pdv || { fase: 'idle' };
       const ocupado = pdv.fase === 'enviando';
       const jaVinculado = Number(pedido.venda_id) > 0;
+      // PDV exige permissão explícita de caixa/PDV — pedidos_editar sozinho não libera.
+      const podePrepararPdv = typeof globalThis.podeAbrirPDV === 'function'
+        ? !!globalThis.podeAbrirPDV()
+        : (temPermissaoMobile('pdv') || temPermissaoMobile('caixa'));
       acoes = `
         <div class="mm-bloco">
-          <p><strong>${kdsConfirmado ? 'Envio ao KDS confirmado.' : 'Preparação registrada; envio ao KDS não confirmado.'}</strong></p>
+          <p><strong>${kdsConfirmado ? 'Despacho ao KDS registrado.' : 'Preparação ERP registrada; despacho ao KDS não registrado.'}</strong></p>
           ${despacho.codigo ? `<p>Código do despacho: ${escapar(despacho.codigo)}</p>` : ''}
           ${despacho.mensagem ? `<p>${escapar(despacho.mensagem)}</p>` : ''}
           <p>Estado ${escapar(rotuloEstadoPreparacao(prep.estado))}</p>
@@ -253,9 +476,9 @@
         </div>
         ${pdv.mensagem ? `<div class="mm-aviso" role="alert">${escapar(pdv.mensagem)}</div>` : ''}
         <div class="mm-acoes">
-          ${!kdsConfirmado ? `<button type="button" class="mp-btn mp-btn-primario" data-acao="enviar"${estado.emCurso ? ' disabled' : ''}>${estado.emCurso ? 'Enviando…' : 'Reprocessar envio ao KDS'}</button>` : ''}
-          <button type="button" class="mp-btn mp-btn-primario" data-acao="finalizar-pdv"${ocupado || pdv.fase === 'confirmando' ? ' disabled' : ''}>${jaVinculado ? 'Recuperar operação no PDV' : 'Finalizar pedido e ir para o PDV'}</button>
-          <button type="button" class="mp-btn" data-acao="outro">Lançar outro pedido nesta mesa</button>
+          ${!kdsConfirmado && temPermissaoMobile('pedidos_enviar_cozinha') ? `<button type="button" class="mp-btn mp-btn-primario" data-acao="enviar"${estado.emCurso ? ' disabled' : ''}>${estado.emCurso ? 'Enviando…' : 'Reprocessar envio ao KDS'}</button>` : ''}
+          ${podePrepararPdv ? `<button type="button" class="mp-btn mp-btn-primario" data-acao="finalizar-pdv"${ocupado || pdv.fase === 'confirmando' ? ' disabled' : ''}>${jaVinculado ? 'Recuperar operação no PDV' : 'Finalizar pedido e ir para o PDV'}</button>` : ''}
+          ${temPermissaoMobile('pedidos_criar') ? '<button type="button" class="mp-btn" data-acao="outro">Lançar outro pedido nesta mesa</button>' : ''}
         </div>
         <p class="mp-ajuda">Venda consolidada de vários pedidos da mesa: disponível apenas no computador. Aqui cada pedido segue para o PDV individualmente.</p>
         ${pdv.fase === 'confirmando' || ocupado ? `
@@ -272,7 +495,7 @@
         </div>` : ''}`;
     } else {
       acoes = `<div class="mm-acoes">
-        <button type="button" class="mp-btn mp-btn-primario" data-acao="enviar"${estado.emCurso ? ' disabled' : ''}>${estado.emCurso ? 'Enviando…' : 'Enviar para cozinha (KDS)'}</button>
+        ${temPermissaoMobile('pedidos_enviar_cozinha') ? `<button type="button" class="mp-btn mp-btn-primario" data-acao="enviar"${estado.emCurso ? ' disabled' : ''}>${estado.emCurso ? 'Enviando…' : 'Enviar para cozinha (KDS)'}</button>` : '<p class="mp-ajuda">Sem permissão para enviar pedidos à cozinha.</p>'}
       </div>`;
     }
     return `${cab}
@@ -493,6 +716,26 @@
       global.location.replace('/login?next=' + CAMINHO.replace(/\/$/, ''));
       return null;
     }
+    if (typeof global.carregarSessaoVerificada === 'function') {
+      const usuarioVerificado = await global.carregarSessaoVerificada();
+      if (!usuarioVerificado) {
+        global.location.replace('/login?next=' + CAMINHO.replace(/\/$/, ''));
+        return null;
+      }
+      const permitido = global.temPermissaoIndividual('mesas_acessar')
+        || global.temPermissaoIndividual('mesas_abrir_atendimento')
+        || global.temPermissaoIndividual('mesas_encerrar_atendimento')
+        || global.temPermissaoIndividual('mesas_transferir_atendimento')
+        || global.temPermissaoIndividual('mesas_administrar')
+        || global.temPermissaoIndividual('pedidos_criar');
+      if (!permitido) {
+        global.location.replace('/mobile/');
+        return null;
+      }
+    } else {
+      global.location.replace('/login?next=' + CAMINHO.replace(/\/$/, ''));
+      return null;
+    }
     const contexto = global.CdsEmpresaContexto;
     const P = painel();
     const Conf = conferenciaApi();
@@ -509,7 +752,13 @@
     let control = null;
 
     function irLogin() {
-      try { global.localStorage.removeItem('token'); } catch (_e) { /* sem storage */ }
+      try {
+        global.localStorage.removeItem('token');
+        global.localStorage.removeItem('user');
+        if (global.CdsEmpresaContexto && typeof global.CdsEmpresaContexto.limpar === 'function') {
+          global.CdsEmpresaContexto.limpar();
+        }
+      } catch (_e) { /* sem storage */ }
       global.location.replace('/login?next=' + CAMINHO.replace(/\/$/, ''));
     }
     function tratar(err) {
@@ -541,14 +790,15 @@
     }
 
     function render() {
-      if (!control) return;
-      const estado = control.estado;
-      if (!rede.estado.offline && estado.aviso === MSG_REDE) estado.aviso = '';
+      if (!control && !vista) return;
+      const estado = control ? control.estado : { aviso: '', mesaSelecionadaId: null, clienteNome: '' };
+      if (control && !rede.estado.offline && estado.aviso === MSG_REDE) estado.aviso = '';
       $('mm-rede').hidden = !rede.estado.offline;
       let html;
       if (vista) html = htmlConferencia(vista);
       else if (estado.mesaSelecionadaId != null) html = htmlDetalhe(estado, { rede: rede.estado.offline });
-      else html = htmlLista(estado, { filtro, rede: rede.estado.offline });
+      else if (control) html = htmlLista(estado, { filtro, rede: rede.estado.offline });
+      else html = '';
       sincronizarUrl();
       const foco = doc.activeElement;
       const campo = foco && foco.id === 'mm-cliente' ? foco : null;
@@ -556,8 +806,8 @@
       const rolagem = global.scrollY || 0;
       const selecao = campo && Number.isInteger(campo.selectionStart)
         ? { ini: campo.selectionStart, fim: campo.selectionEnd } : null;
-      if (campo && campo.value !== estado.clienteNome) control.definirCliente(campo.value);
-      if (foco && foco.id === 'mm-destino') control.definirDestino(foco.value);
+      if (control && campo && campo.value !== estado.clienteNome) control.definirCliente(campo.value);
+      if (control && foco && foco.id === 'mm-destino') control.definirDestino(foco.value);
       host.innerHTML = html;
       ultimoHtml = html;
       if (campo) {
@@ -674,48 +924,85 @@
     }
     alerta('');
     pintarIdentidade();
+    const linkPdv = global.document.querySelector('.mp-modulos a[href="/mobile-pdv/"]');
+    if (linkPdv) {
+      const podePdv = typeof globalThis.podeAbrirPDV === 'function'
+        ? !!globalThis.podeAbrirPDV()
+        : (temPermissaoMobile('pdv') || temPermissaoMobile('caixa'));
+      linkPdv.hidden = !podePdv;
+    }
+    if (global.MobileGarcomProntos && typeof global.MobileGarcomProntos.iniciar === 'function') {
+      global.MobileGarcomProntos.iniciar();
+    }
+    const urlInicial = parametrosDaUrl(global);
+    const podeConferirEnvio = !!(urlInicial.mesa && urlInicial.pedido
+      && temPermissaoMobile('pedidos_enviar_cozinha'));
+    if (!temPermissaoMobile('mesas_acessar') && !podeConferirEnvio) {
+      return iniciarOperacoesRestritas(global, host, rede);
+    }
 
     const empresa = contexto.lerEmpresa ? contexto.lerEmpresa() : null;
-    control = P.criarControlador({
-      empresaId: contexto.lerEmpresaId ? contexto.lerEmpresaId() : null,
-      empresaRotulo: empresa ? (empresa.nome_fantasia || empresa.razao_social || '') : '',
-      fetchJson,
-      agendar: (fn, ms) => global.setTimeout(async () => { await fn(); render(); }, ms),
-      cancelar: (id) => global.clearTimeout(id),
-      aoMudar: render,
-      permitirClienteNomeLivre: true,
-      aoIrParaPedidos: irParaPedidos
-    });
+    if (temPermissaoMobile('mesas_acessar')) {
+      control = P.criarControlador({
+        empresaId: contexto.lerEmpresaId ? contexto.lerEmpresaId() : null,
+        empresaRotulo: empresa ? (empresa.nome_fantasia || empresa.razao_social || '') : '',
+        fetchJson,
+        agendar: (fn, ms) => global.setTimeout(async () => { await fn(); render(); }, ms),
+        cancelar: (id) => global.clearTimeout(id),
+        aoMudar: render,
+        permitirClienteNomeLivre: true,
+        aoIrParaPedidos: irParaPedidos
+      });
+    }
 
     host.addEventListener('click', (evento) => {
       const alvo = evento.target.closest('[data-acao]');
       if (!alvo || !host.contains(alvo)) return;
       const acao = alvo.getAttribute('data-acao');
-      if (acao === 'abrir-mesa') { ultimoHtml = ''; control.selecionar(alvo.getAttribute('data-mesa-id')); return; }
+      if (acao === 'abrir-mesa') {
+        if (!control) return;
+        ultimoHtml = '';
+        control.selecionar(alvo.getAttribute('data-mesa-id'));
+        return;
+      }
       if (acao === 'filtro') { filtro = alvo.getAttribute('data-filtro'); render(); return; }
-      if (acao === 'fechar') { control.fecharModal(); return; }
-      if (acao === 'abrir') { control.abrirAtendimento(); return; }
-      if (acao === 'lancar') { control.lancarPedido(); return; }
-      if (acao === 'transferir') { control.transferir(); return; }
+      if (acao === 'fechar') { if (control) control.fecharModal(); return; }
+      if (acao === 'abrir') { if (control) control.abrirAtendimento(); return; }
+      if (acao === 'lancar') { if (control) control.lancarPedido(); return; }
+      if (acao === 'transferir') { if (control) control.transferir(); return; }
       if (acao === 'selecionar-cliente') {
+        if (!control) return;
         global.clearTimeout(timerCliente);
         seqCliente += 1;
         control.selecionarCliente(alvo.getAttribute('data-cliente-id'), alvo.getAttribute('data-cliente-nome'));
         return;
       }
       if (acao === 'pedido') {
+        if (!control) return;
         const mesa = control.mesaAtual();
         if (mesa && mesa.situacao === 'OCUPADA') abrirConferencia(mesa.id, Number(alvo.getAttribute('data-pedido-id')));
         return;
       }
-      if (acao === 'voltar-mesa') { fecharConferencia(); return; }
+      if (acao === 'voltar-mesa') {
+        if (!control) {
+          global.location.assign('/mobile/');
+          return;
+        }
+        fecharConferencia();
+        return;
+      }
       if (acao === 'enviar' && vista && vista.ctrl) {
         const ctrl = vista.ctrl;
         const corrente = vista;
         const mesaId = corrente.mesaId;
-        ctrl.enviar().then(() => {
+        ctrl.enviar().then((resultado) => {
+          // Última etapa do garçom: com despacho ao KDS confirmado, volta ao início.
+          if (resultado && resultado.ok && !resultado.obsoleta) {
+            global.location.assign('/mobile/');
+            return;
+          }
           if (vista === corrente) render();
-          if (control.estado.mesaSelecionadaId === mesaId) control.atualizar();
+          if (control && control.estado.mesaSelecionadaId === mesaId) control.atualizar();
         });
         render();
         return;
@@ -748,7 +1035,7 @@
           if (resultado.atualizar) {
             await abrirConferencia(corrente.mesaId, corrente.pedidoId);
             if (vista && vista.ctrl) vista.pdv = { fase: 'idle', mensagem: resultado.mensagem };
-            control.atualizar().then(render);
+            if (control) control.atualizar().then(render);
           }
           render();
         });
@@ -759,26 +1046,28 @@
       }
     });
     host.addEventListener('input', (evento) => {
-      if (evento.target.id !== 'mm-cliente') return;
+      if (!control || evento.target.id !== 'mm-cliente') return;
       control.definirCliente(evento.target.value);
       buscarClientes(evento.target.value);
     });
     host.addEventListener('change', (evento) => {
-      if (evento.target.id !== 'mm-destino') return;
+      if (!control || evento.target.id !== 'mm-destino') return;
       control.definirDestino(evento.target.value);
       ultimoHtml = '';
       render();
     });
-    global.addEventListener('online', () => { control.atualizar().then(render); });
-    doc.addEventListener('visibilitychange', () => { if (!doc.hidden) control.atualizar().then(render); });
+    global.addEventListener('online', () => { if (control) control.atualizar().then(render); });
+    doc.addEventListener('visibilitychange', () => {
+      if (!doc.hidden && control) control.atualizar().then(render);
+    });
 
-    const url = parametrosDaUrl(global);
+    const url = urlInicial.mesa ? urlInicial : parametrosDaUrl(global);
     try { global.sessionStorage.removeItem(CHAVE_RETORNO); } catch (_e) { /* sem storage */ }
-    await control.iniciar();
+    if (control) await control.iniciar();
     if (url.mesa && url.pedido) {
       await abrirConferencia(url.mesa, url.pedido);
-      control.selecionar(url.mesa);
-    } else if (url.mesa) {
+      if (control) control.selecionar(url.mesa);
+    } else if (url.mesa && control) {
       await control.selecionar(url.mesa);
     }
     render();
@@ -790,6 +1079,7 @@
     sessaoInvalida,
     htmlLista,
     htmlDetalhe,
+    htmlOperacoesRestritas,
     htmlConferencia,
     consultarPedidoDaMesa,
     finalizarNoPdv,

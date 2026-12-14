@@ -24,8 +24,10 @@ const CozinhaCanais = require('../services/cozinha/CozinhaCanaisService');
 const CozinhaImpressaoEstacao = require('../services/cozinha/CozinhaImpressaoEstacaoService');
 const CozinhaImpressaoFila = require('../services/cozinha/CozinhaImpressaoFilaService');
 const CozinhaRetiradaLedger = require('../services/cozinha/CozinhaRetiradaLedgerService');
+const CozinhaGarcomProntos = require('../services/cozinha/CozinhaGarcomProntosService');
+const CozinhaPushNotificacao = require('../services/cozinha/CozinhaPushNotificacaoService');
 const CozinhaTurno = require('../services/cozinha/CozinhaTurnoService');
-const { verificarToken } = require('../middleware/auth');
+const { verificarToken, verificarPermissaoEspecifica } = require('../middleware/auth');
 const { exigirSenhaAdmin } = require('../middleware/exigirSenhaAdmin');
 const {
   montarPayloadSnapshot,
@@ -35,7 +37,9 @@ const {
 const { renderizarTexto } = require('../services/cozinha/CozinhaImpressaoRenderer');
 const {
   resolverUnidadeOperacionalReq,
-  unidadeCozinhaDaSessao
+  unidadeCozinhaDaSessao,
+  setorKdsDaSessao,
+  resolverSetorKdsReq
 } = require('../services/cozinha/cozinhaUnidadeOperacional');
 const { isCozinhaOperacional, getCozinhaSchemaStatus } = require('../utils/cozinhaSchema');
 
@@ -109,7 +113,7 @@ router.get('/turnos/status', async (req, res) => {
   } catch (err) { return responderErro(res, err); }
 });
 
-router.post('/turnos/abrir', async (req, res) => {
+router.post('/turnos/abrir', verificarPermissaoEspecifica('cozinha_gerenciar_turno'), async (req, res) => {
   try {
     const out = await CozinhaTurno.abrirTurno({
       empresaId: empresaIdDoReqPedido(req),
@@ -120,7 +124,7 @@ router.post('/turnos/abrir', async (req, res) => {
   } catch (err) { return responderErro(res, err); }
 });
 
-router.post('/turnos/fechar', async (req, res) => {
+router.post('/turnos/fechar', verificarPermissaoEspecifica('cozinha_gerenciar_turno'), async (req, res) => {
   try {
     const body = req.body || {};
     const contexto = await contextoGerencialDaRequisicao(req);
@@ -260,7 +264,7 @@ router.get('/configuracoes', async (req, res) => {
   } catch (err) { return responderErro(res, err); }
 });
 
-router.put('/configuracoes', async (req, res) => {
+router.put('/configuracoes', verificarPermissaoEspecifica('cozinha_gerenciar_configuracoes'), async (req, res) => {
   try {
     const body = req.body || {};
     const out = await CozinhaTurno.salvarConfiguracoes({
@@ -287,7 +291,7 @@ function exigirCozinhaOperacional(res) {
   return false;
 }
 
-router.post('/despacho', async (req, res) => {
+router.post('/despacho', verificarPermissaoEspecifica('pedidos_enviar_cozinha'), async (req, res) => {
   try {
     if (!exigirCozinhaOperacional(res)) return;
     await CozinhaTurno.exigirTurnoAberto({
@@ -327,7 +331,7 @@ router.post('/despacho', async (req, res) => {
   }
 });
 
-router.post('/itens/:id/iniciar', async (req, res) => {
+router.post('/itens/:id/iniciar', verificarPermissaoEspecifica('cozinha_iniciar_preparacao'), async (req, res) => {
   try {
     if (!exigirCozinhaOperacional(res)) return;
     await exigirTurnoDaRequisicao(req);
@@ -345,7 +349,7 @@ router.post('/itens/:id/iniciar', async (req, res) => {
   }
 });
 
-router.post('/itens/:id/aguardando', async (req, res) => {
+router.post('/itens/:id/aguardando', verificarPermissaoEspecifica('cozinha_voltar_aguardando'), async (req, res) => {
   try {
     if (!exigirCozinhaOperacional(res)) return;
     await exigirTurnoDaRequisicao(req);
@@ -362,7 +366,7 @@ router.post('/itens/:id/aguardando', async (req, res) => {
   }
 });
 
-router.post('/itens/:id/pronto', async (req, res) => {
+router.post('/itens/:id/pronto', verificarPermissaoEspecifica('cozinha_marcar_pronto'), async (req, res) => {
   try {
     if (!exigirCozinhaOperacional(res)) return;
     await exigirTurnoDaRequisicao(req);
@@ -379,7 +383,7 @@ router.post('/itens/:id/pronto', async (req, res) => {
   }
 });
 
-router.post('/rodadas/:id/retirada', async (req, res) => {
+router.post('/rodadas/:id/retirada', verificarPermissaoEspecifica('cozinha_confirmar_retirada'), async (req, res) => {
   try {
     if (!exigirCozinhaOperacional(res)) return;
     await exigirTurnoDaRequisicao(req);
@@ -396,7 +400,7 @@ router.post('/rodadas/:id/retirada', async (req, res) => {
   }
 });
 
-router.post('/itens/:id/retirada-ledger', async (req, res) => {
+router.post('/itens/:id/retirada-ledger', verificarPermissaoEspecifica('cozinha_confirmar_retirada'), async (req, res) => {
   try {
     if (!exigirCozinhaOperacional(res)) return;
     await exigirTurnoDaRequisicao(req);
@@ -414,7 +418,37 @@ router.post('/itens/:id/retirada-ledger', async (req, res) => {
   }
 });
 
-router.post('/retiradas/:id/estornar', async (req, res) => {
+/** Garçom mobile: lista itens PRONTOS sem exigir unidade no JWT. */
+router.get('/garcom/prontos', verificarPermissaoEspecifica('cozinha_confirmar_retirada'), async (req, res) => {
+  try {
+    if (!exigirCozinhaOperacional(res)) return;
+    const out = await CozinhaGarcomProntos.listarProntosGarcom({
+      empresaId: empresaIdDoReqPedido(req),
+      operadorId: operadorDaSessao(req)
+    }, { db });
+    return res.status(200).json(out);
+  } catch (err) {
+    return responderErro(res, err);
+  }
+});
+
+/** Garçom mobile: confirma retirada usando a unidade do próprio item. */
+router.post('/garcom/itens/:id/retirar', verificarPermissaoEspecifica('cozinha_confirmar_retirada'), async (req, res) => {
+  try {
+    if (!exigirCozinhaOperacional(res)) return;
+    const out = await CozinhaGarcomProntos.retirarItemGarcom({
+      empresaId: empresaIdDoReqPedido(req),
+      operadorId: operadorDaSessao(req),
+      itemId: req.params.id,
+      idempotencyKey: chaveIdempotencia(req)
+    }, { db });
+    return res.status(out.repetida ? 200 : 201).json(out);
+  } catch (err) {
+    return responderErro(res, err);
+  }
+});
+
+router.post('/retiradas/:id/estornar', verificarPermissaoEspecifica('cozinha_confirmar_retirada'), async (req, res) => {
   try {
     if (!exigirCozinhaOperacional(res)) return;
     await exigirTurnoDaRequisicao(req);
@@ -436,7 +470,7 @@ router.post('/retiradas/:id/estornar', async (req, res) => {
   }
 });
 
-router.post('/itens/:id/cancelar', async (req, res) => {
+router.post('/itens/:id/cancelar', verificarPermissaoEspecifica('cozinha_cancelar_item'), async (req, res) => {
   try {
     if (!exigirCozinhaOperacional(res)) return;
     await exigirTurnoDaRequisicao(req);
@@ -456,7 +490,7 @@ router.post('/itens/:id/cancelar', async (req, res) => {
   }
 });
 
-router.post('/itens/:id/cancelamento-ledger', async (req, res) => {
+router.post('/itens/:id/cancelamento-ledger', verificarPermissaoEspecifica('cozinha_cancelar_item'), async (req, res) => {
   try {
     if (!exigirCozinhaOperacional(res)) return;
     await exigirTurnoDaRequisicao(req);
@@ -477,7 +511,7 @@ router.post('/itens/:id/cancelamento-ledger', async (req, res) => {
   }
 });
 
-router.post('/cancelamentos/:id/estornar', async (req, res) => {
+router.post('/cancelamentos/:id/estornar', verificarPermissaoEspecifica('cozinha_cancelar_item'), async (req, res) => {
   try {
     if (!exigirCozinhaOperacional(res)) return;
     await exigirTurnoDaRequisicao(req);
@@ -532,7 +566,7 @@ router.post(
   }
 );
 
-router.post('/rodadas/:id/cancelar', async (req, res) => {
+router.post('/rodadas/:id/cancelar', verificarPermissaoEspecifica('cozinha_cancelar_rodada'), async (req, res) => {
   try {
     if (!exigirCozinhaOperacional(res)) return;
     await exigirTurnoDaRequisicao(req);
@@ -552,7 +586,7 @@ router.post('/rodadas/:id/cancelar', async (req, res) => {
   }
 });
 
-router.post('/itens/:id/bebida/entregar', async (req, res) => {
+router.post('/itens/:id/bebida/entregar', verificarPermissaoEspecifica('cozinha_confirmar_retirada'), async (req, res) => {
   try {
     if (!exigirCozinhaOperacional(res)) return;
     await exigirTurnoDaRequisicao(req);
@@ -628,7 +662,7 @@ router.get('/unidades', async (req, res) => {
  * S07-2 — Gestão administrativa: cadastrar unidade.
  * Body: { codigo, ativo? }. empresa_id do corpo é ignorado (não autoriza).
  */
-router.post('/unidades', async (req, res) => {
+router.post('/unidades', verificarPermissaoEspecifica('cozinha_gerenciar_estrutura'), async (req, res) => {
   try {
     if (!exigirCozinhaOperacional(res)) return;
     const body = req.body || {};
@@ -649,7 +683,7 @@ router.post('/unidades', async (req, res) => {
  * S07-2 — Gestão administrativa: ativar/inativar unidade da empresa do contexto.
  * Body: { ativo }. Impede alteração de unidade de outra empresa.
  */
-router.patch('/unidades/:id', async (req, res) => {
+router.patch('/unidades/:id', verificarPermissaoEspecifica('cozinha_gerenciar_estrutura'), async (req, res) => {
   try {
     if (!exigirCozinhaOperacional(res)) return;
     const body = req.body || {};
@@ -686,7 +720,7 @@ router.get('/roteamento', async (req, res) => {
  * S07-3A — Define modo de distribuição: COZINHA_PADRAO | COZINHA_POR_SEGMENTO.
  * Body: { modo }. empresa_id do corpo é ignorado.
  */
-router.put('/roteamento/modo', async (req, res) => {
+router.put('/roteamento/modo', verificarPermissaoEspecifica('cozinha_gerenciar_estrutura'), async (req, res) => {
   try {
     if (!exigirCozinhaOperacional(res)) return;
     const body = req.body || {};
@@ -706,7 +740,7 @@ router.put('/roteamento/modo', async (req, res) => {
  * S07-3A — Define cozinha padrão (unidade ativa da empresa).
  * Body: { unidade_id }. empresa_id do corpo é ignorado.
  */
-router.put('/roteamento/padrao', async (req, res) => {
+router.put('/roteamento/padrao', verificarPermissaoEspecifica('cozinha_gerenciar_estrutura'), async (req, res) => {
   try {
     if (!exigirCozinhaOperacional(res)) return;
     const body = req.body || {};
@@ -726,7 +760,7 @@ router.put('/roteamento/padrao', async (req, res) => {
  * S07-3A — Associa segmento de atendimento a uma unidade ativa.
  * Body: { segmento, unidade_id }. Sem destino → 400 SEGMENTO_SEM_DESTINO.
  */
-router.put('/roteamento/segmentos', async (req, res) => {
+router.put('/roteamento/segmentos', verificarPermissaoEspecifica('cozinha_gerenciar_estrutura'), async (req, res) => {
   try {
     if (!exigirCozinhaOperacional(res)) return;
     const body = req.body || {};
@@ -762,7 +796,7 @@ router.get('/canais', async (req, res) => {
 /**
  * S07-3C — Cria canal MANUAL. Body: { nome }. Código gerado no servidor.
  */
-router.post('/canais', async (req, res) => {
+router.post('/canais', verificarPermissaoEspecifica('cozinha_gerenciar_estrutura'), async (req, res) => {
   try {
     if (!exigirCozinhaOperacional(res)) return;
     const body = req.body || {};
@@ -781,7 +815,7 @@ router.post('/canais', async (req, res) => {
 /**
  * S07-3C — Atualiza nome/ativo. Não altera código, origem nem empresa.
  */
-router.patch('/canais/:id', async (req, res) => {
+router.patch('/canais/:id', verificarPermissaoEspecifica('cozinha_gerenciar_estrutura'), async (req, res) => {
   try {
     if (!exigirCozinhaOperacional(res)) return;
     const body = req.body || {};
@@ -804,7 +838,7 @@ router.patch('/canais/:id', async (req, res) => {
 /**
  * S07-3C — Define destino (unidade ativa da empresa). Body: { unidade_id }.
  */
-router.put('/canais/:id/destino', async (req, res) => {
+router.put('/canais/:id/destino', verificarPermissaoEspecifica('cozinha_gerenciar_estrutura'), async (req, res) => {
   try {
     if (!exigirCozinhaOperacional(res)) return;
     const body = req.body || {};
@@ -825,19 +859,64 @@ router.put('/canais/:id/destino', async (req, res) => {
  * S07-2 — Seleciona unidade e emite novo JWT com claim unidade_cozinha_id.
  * Body: { unidade_cozinha_id }. Identidade/empresa só da sessão autenticada.
  */
-router.post('/sessao/unidade', async (req, res) => {
+router.post('/sessao/unidade', verificarPermissaoEspecifica('cozinha_gerenciar_estrutura'), async (req, res) => {
   try {
     if (!exigirCozinhaOperacional(res)) return;
     const body = req.body || {};
     const raw = body.unidade_cozinha_id != null
       ? body.unidade_cozinha_id
       : body.unidadeCozinhaId;
+    const setorRaw = body.setor_kds != null
+      ? body.setor_kds
+      : body.setorKds;
     const out = await CozinhaSessaoUnidade.selecionarUnidadeSessao({
       user: req.user,
       empresaId: empresaIdDoReqPedido(req),
       unidadeCozinhaIdRaw: raw,
+      setorKdsRaw: setorRaw,
       tokenAtual: bearerTokenDoReq(req)
     }, { db });
+    return res.status(200).json(out);
+  } catch (err) {
+    return responderErro(res, err);
+  }
+});
+
+/** KDS Android — chave pública VAPID para Web Push. */
+router.get('/push/vapid-public-key', verificarPermissaoEspecifica('cozinha_visualizar'), async (req, res) => {
+  try {
+    if (!exigirCozinhaOperacional(res)) return;
+    const out = await CozinhaPushNotificacao.obterChavePublica({ db });
+    return res.status(200).json(out);
+  } catch (err) {
+    return responderErro(res, err);
+  }
+});
+
+/** KDS Android — registra subscription Push do terminal. */
+router.post('/push/subscribe', verificarPermissaoEspecifica('cozinha_visualizar'), async (req, res) => {
+  try {
+    if (!exigirCozinhaOperacional(res)) return;
+    const body = req.body || {};
+    const out = await CozinhaPushNotificacao.registrarSubscription({
+      empresaId: empresaIdDoReqPedido(req),
+      unidadeId: resolverUnidadeOperacionalReq(req),
+      operadorId: operadorDaSessao(req),
+      setor_kds: setorKdsDaSessao(req.user) || body.setor_kds || body.setorKds,
+      subscription: body.subscription || body,
+      userAgent: req.get && req.get('user-agent')
+    }, { db });
+    return res.status(200).json(out);
+  } catch (err) {
+    return responderErro(res, err);
+  }
+});
+
+/** KDS Android — remove subscription Push. */
+router.post('/push/unsubscribe', verificarPermissaoEspecifica('cozinha_visualizar'), async (req, res) => {
+  try {
+    if (!exigirCozinhaOperacional(res)) return;
+    const out = await CozinhaPushNotificacao.removerSubscription(req.body || {}, { db });
     return res.status(200).json(out);
   } catch (err) {
     return responderErro(res, err);
@@ -850,7 +929,7 @@ router.post('/sessao/unidade', async (req, res) => {
  * Query unidade_id/empresa_id do cliente, se presentes, não substituem a sessão
  * (unidade divergente → 409 via resolverUnidadeOperacionalReq).
  */
-router.get('/preparacao/painel', async (req, res) => {
+router.get('/preparacao/painel', verificarPermissaoEspecifica('cozinha_visualizar'), async (req, res) => {
   try {
     if (!exigirCozinhaOperacional(res)) return;
     const q = req.query || {};
@@ -873,6 +952,7 @@ router.get('/preparacao/painel', async (req, res) => {
     }
 
     const unidadeId = resolverUnidadeOperacionalReq(req);
+    const setorKdsEfetivo = resolverSetorKdsReq(req);
     if (q.historico === 'legado') {
       const legado = await CozinhaKdsPainel.listarHistoricoLegado({
         empresaId: empresaIdDoReqPedido(req), unidadeId, limite: q.limite, cursor: q.cursor
@@ -897,6 +977,7 @@ router.get('/preparacao/painel', async (req, res) => {
         success: true,
         empresa_id: empresaId,
         unidade_id: unidadeId,
+        setor_kds: setorKdsEfetivo,
         rodadas: [],
         total: 0,
         ordenacao: null
@@ -904,6 +985,7 @@ router.get('/preparacao/painel', async (req, res) => {
       : await CozinhaKdsPainel.listarPainelPreparacao({
         empresaId,
         unidadeId,
+        setor_kds: setorKdsEfetivo,
         turnoId,
         estado_item: q.estado_item != null ? q.estado_item : q.estadoItem,
         estado_rodada: q.estado_rodada != null ? q.estado_rodada : q.estadoRodada,
@@ -924,6 +1006,7 @@ router.get('/preparacao/painel', async (req, res) => {
       const retiradosDoTurno = await CozinhaKdsPainel.listarPainelPreparacao({
         empresaId,
         unidadeId,
+        setor_kds: setorKdsEfetivo,
         turnoId,
         limite: q.limite != null ? q.limite : q.limit,
         historico: 'retirados'
@@ -979,7 +1062,7 @@ router.get('/impressao/estacoes/:id', async (req, res) => {
   }
 });
 
-router.post('/impressao/estacoes', async (req, res) => {
+router.post('/impressao/estacoes', verificarPermissaoEspecifica('cozinha_gerenciar_impressao'), async (req, res) => {
   try {
     if (!exigirCozinhaOperacional(res)) return;
     const body = req.body || {};
@@ -1002,7 +1085,7 @@ router.post('/impressao/estacoes', async (req, res) => {
   }
 });
 
-router.put('/impressao/estacoes/:id', async (req, res) => {
+router.put('/impressao/estacoes/:id', verificarPermissaoEspecifica('cozinha_gerenciar_impressao'), async (req, res) => {
   try {
     if (!exigirCozinhaOperacional(res)) return;
     const body = req.body || {};
@@ -1030,7 +1113,7 @@ router.put('/impressao/estacoes/:id', async (req, res) => {
 });
 
 /** D6 — preview de teste sem fila e sem print físico. */
-router.post('/impressao/estacoes/:id/teste', async (req, res) => {
+router.post('/impressao/estacoes/:id/teste', verificarPermissaoEspecifica('cozinha_gerenciar_impressao'), async (req, res) => {
   try {
     if (!exigirCozinhaOperacional(res)) return;
     const out = await CozinhaImpressaoEstacao.testarEstacao({
@@ -1087,7 +1170,7 @@ router.get('/impressao/fila/:id', async (req, res) => {
  * RESULTADO_INCERTO exige confirmacao_humana=true no body.
  * Não altera preparação / rodada. Sem print físico.
  */
-router.post('/impressao/fila/:id/reenviar', async (req, res) => {
+router.post('/impressao/fila/:id/reenviar', verificarPermissaoEspecifica('cozinha_gerenciar_impressao'), async (req, res) => {
   try {
     if (!exigirCozinhaOperacional(res)) return;
     const body = req.body || {};

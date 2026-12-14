@@ -894,6 +894,20 @@
       root.location.replace('/login?next=/mobile-pdv');
       return;
     }
+    if (typeof root.carregarSessaoVerificada === 'function') {
+      const usuarioVerificado = await root.carregarSessaoVerificada();
+      if (!usuarioVerificado) {
+        root.location.replace('/login?next=/mobile-pdv');
+        return;
+      }
+      if (!root.temPermissaoIndividual('pdv')) {
+        root.location.replace('/mobile/');
+        return;
+      }
+    } else {
+      root.location.replace('/login?next=/mobile-pdv');
+      return;
+    }
     let operacaoSalva = null;
     if (root.CdsMobileOperacao) {
       const leitura = root.CdsMobileOperacao.lerPdv();

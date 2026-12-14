@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 200" role="img">
+  <defs>
+    <linearGradient id="shirt" x2="0" y2="1">
+      <stop stop-color="#ffe72e"/>
+      <stop offset="1" stop-color="#f2b900"/>
+    </linearGradient>
+    <linearGradient id="pants" x2="0" y2="1">
+      <stop stop-color="#79b8f5"/>
+      <stop offset="1" stop-color="#397bd0"/>
+    </linearGradient>
+    <linearGradient id="skin" x2="0" y2="1">
+      <stop stop-color="#ffe1bd"/>
+      <stop offset="1" stop-color="#eeb887"/>
+    </linearGradient>
+  </defs>
+  <ellipse cx="80" cy="188" rx="43" ry="5" fill="#18202a" opacity=".12"/>
+  <path d="M56 143h19v33H58zM85 143h19v33H87z" fill="url(#skin)"/>
+  <path d="M52 174q8-4 17 1l4 11q-15 5-23-1zM87 175q9-5 17 0l5 10q-13 7-24 0z" fill="#fff" stroke="#d7dce2" stroke-width="2"/>
+  <path d="M52 139q28-12 56 0l12 18q-5 16-40 16t-40-16z" fill="url(#pants)"/>
+  <path d="M48 82q32-13 64 0l8 60q-39 17-80 0z" fill="url(#shirt)" stroke="#d69c00" stroke-width="2"/>
+  <path d="M59 83v65M101 83v65" fill="none" stroke="#20252b" stroke-width="7" stroke-linecap="round"/>
+  <path d="M73 105h15v9H73z" fill="#20252b"/>
+  <text x="80.5" y="112" text-anchor="middle" font-family="Arial,sans-serif" font-size="5" font-weight="700" fill="#ffe72e">CDS</text>
+  <path d="M49 88q-12 2-14 16l2 19q2 8 9 6l4-24M111 88q12 2 14 16l-2 19q-2 8-9 6l-4-24" fill="url(#shirt)" stroke="#d69c00" stroke-width="2"/>
+  <path d="M39 126q4 5 10 2l2 10q-5 7-12 1zM121 126q-4 5-10 2l-2 10q5 7 12 1z" fill="url(#skin)"/>
+  <path d="M58 42q1-25 22-27 22 2 23 27l-3 31q-8 14-20 14T60 73z" fill="url(#skin)" stroke="#d99c71" stroke-width="2"/>
+  <path d="M57 47q-5-23 8-31 6-9 19-7 18 2 22 17 4 11-2 23l-5-8q-8 3-17-2-9 7-22 5z" fill="#17191d"/>
+  <path d="M58 37q4-18 17-22M76 14q18-4 27 10" fill="none" stroke="#34363a" stroke-width="4" stroke-linecap="round" opacity=".8"/>
+  <ellipse cx="70" cy="51" rx="3" ry="4" fill="#242321"/>
+  <ellipse cx="91" cy="51" rx="3" ry="4" fill="#242321"/>
+  <circle cx="71" cy="50" r="1" fill="#fff"/>
+  <circle cx="92" cy="50" r="1" fill="#fff"/>
+  <path d="M75 64q5 4 10 0" fill="none" stroke="#a6473d" stroke-width="2" stroke-linecap="round"/>
+  <path d="M74 81l6 8 6-8" fill="#fff" stroke="#d6d6d6" stroke-width="1.5"/>
+  <path d="M72 80l8 10 8-10" fill="#20252b"/>
+</svg>

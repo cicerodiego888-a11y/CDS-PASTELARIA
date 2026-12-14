@@ -18,6 +18,12 @@
 }(typeof window !== 'undefined' ? window : globalThis, function factory() {
   'use strict';
 
+  function temPermissaoRoteamento() {
+    return typeof globalThis.temPermissaoIndividual === 'function'
+      ? globalThis.temPermissaoIndividual('cozinha_gerenciar_estrutura')
+      : false;
+  }
+
   const MODO_PADRAO = 'COZINHA_PADRAO';
   const MODO_SEGMENTO = 'COZINHA_POR_SEGMENTO';
   /** Compat S07-3B — segmentos fixos só para prévia/legado; UI operacional usa canais. */
@@ -126,22 +132,22 @@
       <div class="card-body">
         <h5 class="card-title mb-3">Modo de distribuição</h5>
         <div class="form-check mb-2">
-          <input class="form-check-input" type="radio" name="coz-rot-modo" id="coz-rot-modo-padrao" value="${MODO_PADRAO}">
+          <input class="form-check-input" type="radio" name="coz-rot-modo" id="coz-rot-modo-padrao" value="${MODO_PADRAO}" ${temPermissaoRoteamento() ? '' : 'disabled'}>
           <label class="form-check-label" for="coz-rot-modo-padrao">
             <strong>Cozinha padrão</strong>
             <span class="d-block small text-muted">Todos os pedidos vão para uma única unidade ativa.</span>
           </label>
         </div>
         <div class="form-check mb-3">
-          <input class="form-check-input" type="radio" name="coz-rot-modo" id="coz-rot-modo-segmento" value="${MODO_SEGMENTO}">
+          <input class="form-check-input" type="radio" name="coz-rot-modo" id="coz-rot-modo-segmento" value="${MODO_SEGMENTO}" ${temPermissaoRoteamento() ? '' : 'disabled'}>
           <label class="form-check-label" for="coz-rot-modo-segmento">
             <strong>Cozinha por canal / segmento</strong>
             <span class="d-block small text-muted">Destinos conforme canais cadastrados (evolução S07-3C).</span>
           </label>
         </div>
-        <button type="button" class="btn btn-primary btn-sm" id="coz-rot-btn-salvar-modo" data-coz-rot-gravacao="1">
+        ${temPermissaoRoteamento() ? `<button type="button" class="btn btn-primary btn-sm" id="coz-rot-btn-salvar-modo" data-coz-rot-gravacao="1">
           Salvar modo
-        </button>
+        </button>` : '<p class="small text-muted mb-0">Sem permissão para alterar o roteamento.</p>'}
       </div>
     </div>
 
@@ -151,14 +157,14 @@
         <div class="row g-3 align-items-end">
           <div class="col-md-6">
             <label class="form-label" for="coz-rot-unidade-padrao">Unidade de destino</label>
-            <select class="form-select" id="coz-rot-unidade-padrao" data-coz-rot-gravacao="1">
+            <select class="form-select" id="coz-rot-unidade-padrao" data-coz-rot-gravacao="1" ${temPermissaoRoteamento() ? '' : 'disabled'}>
               <option value="">Selecione uma unidade ativa…</option>
             </select>
           </div>
           <div class="col-md-6">
-            <button type="button" class="btn btn-primary btn-sm" id="coz-rot-btn-salvar-padrao" data-coz-rot-gravacao="1">
+            ${temPermissaoRoteamento() ? `<button type="button" class="btn btn-primary btn-sm" id="coz-rot-btn-salvar-padrao" data-coz-rot-gravacao="1">
               Salvar cozinha padrão
-            </button>
+            </button>` : ''}
           </div>
         </div>
       </div>
@@ -173,9 +179,9 @@
               Cadastre canais e vincule cada um a uma unidade. Canais manuais não são integrações ativas.
             </p>
           </div>
-          <button type="button" class="btn btn-success btn-sm" id="coz-rot-btn-novo-canal" data-coz-rot-canais-gravacao="1">
+          ${temPermissaoRoteamento() ? `<button type="button" class="btn btn-success btn-sm" id="coz-rot-btn-novo-canal" data-coz-rot-canais-gravacao="1">
             <i class="fas fa-plus" aria-hidden="true"></i> Novo canal
-          </button>
+          </button>` : ''}
         </div>
 
         <div class="card border mb-3 d-none" id="coz-rot-form-canal-card">
@@ -245,12 +251,12 @@
       return `<tr data-segmento="${escapar(seg)}">
         <td><strong>${escapar(labelSegmento(seg))}</strong><div class="small text-muted"><code>${escapar(seg)}</code></div></td>
         <td>
-          <select class="form-select form-select-sm coz-rot-seg-unidade" data-segmento="${escapar(seg)}" data-coz-rot-gravacao="1" aria-label="Unidade para ${escapar(seg)}">
+          <select class="form-select form-select-sm coz-rot-seg-unidade" data-segmento="${escapar(seg)}" data-coz-rot-gravacao="1" aria-label="Unidade para ${escapar(seg)}" ${temPermissaoRoteamento() ? '' : 'disabled'}>
             ${opcoesUnidadesHtml(unidades, unidadeId)}
           </select>
         </td>
         <td>
-          <button type="button" class="btn btn-sm btn-outline-primary" data-acao="salvar-segmento" data-segmento="${escapar(seg)}" data-coz-rot-gravacao="1">Salvar</button>
+          ${temPermissaoRoteamento() ? `<button type="button" class="btn btn-sm btn-outline-primary" data-acao="salvar-segmento" data-segmento="${escapar(seg)}" data-coz-rot-gravacao="1">Salvar</button>` : '<span class="text-muted small">Somente leitura</span>'}
         </td>
       </tr>`;
     }).join('');
@@ -276,25 +282,27 @@
         : '';
       const btnAtivo = sistema
         ? '<button type="button" class="btn btn-sm btn-outline-secondary" disabled title="Canal de sistema protegido">LOJA</button>'
-        : (ativo
+        : (!temPermissaoRoteamento()
+          ? '<span class="text-muted small">Somente leitura</span>'
+          : (ativo
           ? `<button type="button" class="btn btn-sm btn-outline-warning" data-acao="desativar-canal" data-id="${id}" data-coz-rot-canais-gravacao="1">Desativar</button>`
-          : `<button type="button" class="btn btn-sm btn-outline-success" data-acao="ativar-canal" data-id="${id}" data-coz-rot-canais-gravacao="1">Ativar</button>`);
+          : `<button type="button" class="btn btn-sm btn-outline-success" data-acao="ativar-canal" data-id="${id}" data-coz-rot-canais-gravacao="1">Ativar</button>`));
       return `<tr data-canal-id="${id}">
         <td>
-          <input type="text" class="form-control form-control-sm coz-rot-canal-nome-edit" data-id="${id}" value="${escapar(c.nome)}" maxlength="80" data-coz-rot-canais-gravacao="1" aria-label="Nome do canal ${escapar(c.codigo)}">
+          <input type="text" class="form-control form-control-sm coz-rot-canal-nome-edit" data-id="${id}" value="${escapar(c.nome)}" maxlength="80" data-coz-rot-canais-gravacao="1" aria-label="Nome do canal ${escapar(c.codigo)}" ${temPermissaoRoteamento() ? '' : 'disabled'}>
           <div class="small text-muted mt-1"><code>${escapar(c.codigo)}</code></div>
         </td>
         <td>${badgeOrigem}</td>
         <td>${badgeAtivo}</td>
         <td>
-          <select class="form-select form-select-sm coz-rot-canal-unidade" data-id="${id}" data-coz-rot-canais-gravacao="1" aria-label="Unidade do canal ${escapar(c.codigo)}">
+          <select class="form-select form-select-sm coz-rot-canal-unidade" data-id="${id}" data-coz-rot-canais-gravacao="1" aria-label="Unidade do canal ${escapar(c.codigo)}" ${temPermissaoRoteamento() ? '' : 'disabled'}>
             ${opcoesUnidadesHtml(unidades, destId)}
           </select>
           ${semDestino}
         </td>
         <td class="d-flex flex-wrap gap-1">
-          <button type="button" class="btn btn-sm btn-outline-primary" data-acao="salvar-nome-canal" data-id="${id}" data-coz-rot-canais-gravacao="1">Nome</button>
-          <button type="button" class="btn btn-sm btn-primary" data-acao="salvar-destino-canal" data-id="${id}" data-coz-rot-canais-gravacao="1">Destino</button>
+          ${temPermissaoRoteamento() ? `<button type="button" class="btn btn-sm btn-outline-primary" data-acao="salvar-nome-canal" data-id="${id}" data-coz-rot-canais-gravacao="1">Nome</button>
+          <button type="button" class="btn btn-sm btn-primary" data-acao="salvar-destino-canal" data-id="${id}" data-coz-rot-canais-gravacao="1">Destino</button>` : ''}
           ${btnAtivo}
         </td>
       </tr>`;
@@ -943,6 +951,11 @@
       host = container;
       if (!host) return Promise.resolve();
       host.innerHTML = montarMarkup();
+      if (!temPermissaoRoteamento()) {
+        host.querySelectorAll('[data-coz-rot-gravacao], [data-coz-rot-canais-gravacao]').forEach((element) => {
+          if ('disabled' in element) element.disabled = true;
+        });
+      }
       ligarEventos();
       return recarregar();
     }

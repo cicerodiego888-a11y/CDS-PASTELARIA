@@ -17,6 +17,34 @@ function erro(mensagem, statusCode, codigo, extras = {}) {
  * @param {object} user — req.user (JWT verificado)
  * @returns {number}
  */
+/**
+ * Setor KDS da sessão (COZINHA|BAR). Opcional — ausência = painel sem filtro de setor.
+ */
+function setorKdsDaSessao(user) {
+  if (!user || typeof user !== 'object') return null;
+  const raw = user.setor_kds != null ? user.setor_kds : user.setorKds;
+  if (raw == null || String(raw).trim() === '') return null;
+  const valor = String(raw).trim().toUpperCase();
+  return valor === 'BAR' || valor === 'COZINHA' ? valor : null;
+}
+
+/**
+ * Setor efetivo do painel: query/body do cliente (BAR|COZINHA) prevalece sobre o JWT.
+ * Assim BAR e COZINHA podem operar na mesma unidade/sessão sem um invalidar o outro.
+ */
+function resolverSetorKdsReq(req) {
+  const body = (req && req.body) || {};
+  const query = (req && req.query) || {};
+  const bruto = query.setor_kds != null ? query.setor_kds
+    : (query.setorKds != null ? query.setorKds
+      : (body.setor_kds != null ? body.setor_kds : body.setorKds));
+  if (bruto != null && String(bruto).trim() !== '') {
+    const valor = String(bruto).trim().toUpperCase();
+    if (valor === 'BAR' || valor === 'COZINHA') return valor;
+  }
+  return setorKdsDaSessao(req && req.user);
+}
+
 function unidadeCozinhaDaSessao(user) {
   if (!user || typeof user !== 'object') {
     throw erro(
@@ -114,6 +142,8 @@ function exigirUnidadeOperacional(valor) {
 
 module.exports = {
   unidadeCozinhaDaSessao,
+  setorKdsDaSessao,
+  resolverSetorKdsReq,
   resolverUnidadeOperacionalReq,
   exigirUnidadeOperacional
 };

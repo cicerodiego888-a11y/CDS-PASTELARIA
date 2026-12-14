@@ -87,7 +87,9 @@ router.post('/ativar', verificarToken, async (req, res) => {
       return res.status(400).json({ error: 'Informe o código de licença.' });
     }
 
+    licencaService.invalidarCacheLicenca();
     const licenca = await licencaService.atualizarLicenca(String(codigoLicenca).trim());
+    licencaService.invalidarCacheLicenca();
 
     return res.json({
       sucesso: true,

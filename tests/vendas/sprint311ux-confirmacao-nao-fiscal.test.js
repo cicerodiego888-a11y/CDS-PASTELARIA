@@ -31,6 +31,16 @@ describe('Sprint 3.11UX — confirmação pagamento não fiscal', () => {
     assert.match(src, /data-bs-dismiss="modal"/);
   });
 
+  it('Enter no campo de valor recebido aciona a mesma confirmação do botão', () => {
+    const src = fs.readFileSync(PDV, 'utf8');
+    const inicio = src.indexOf("$('#nao-fiscal-valor-recebido').off('input')");
+    const trecho = src.slice(inicio, inicio + 650);
+    assert.match(trecho, /off\('keydown'\)\.on\('keydown'/);
+    assert.match(trecho, /e\.key !== 'Enter'/);
+    assert.match(trecho, /e\.preventDefault\(\)/);
+    assert.match(trecho, /confirmar-pagamento-nao-fiscal'\)\.trigger\('click'\)/);
+  });
+
   it('não altera Motor / MIDP / TEF / núcleos (smoke)', () => {
     const files = [
       'backend/services/distribuidorEstoqueVenda.js',

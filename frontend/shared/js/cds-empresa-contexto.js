@@ -92,6 +92,10 @@
     if (t) h.Authorization = 'Bearer ' + t;
     const id = lerEmpresaId();
     if (id) h[HEADER] = String(id);
+    try {
+      const caminho = String((global.location && global.location.pathname) || '');
+      if (/^\/mobile(?:-|\/|$)/.test(caminho)) h['X-CDS-Cliente'] = 'mobile';
+    } catch (_e) { /* ignore */ }
     if (extra && typeof extra === 'object') {
       Object.keys(extra).forEach((k) => {
         if (extra[k] != null) h[k] = extra[k];
@@ -305,7 +309,7 @@
     let falhas = 0;
     const textos = {
       procurando: 'Procurando servidor…',
-      conectado: 'Conectado ao servidor (sessão não verificada)',
+      conectado: 'Conectado ao servidor',
       reconectando: 'Reconectando ao servidor…',
       indisponivel: 'Servidor indisponível. Tentando novamente…'
     };

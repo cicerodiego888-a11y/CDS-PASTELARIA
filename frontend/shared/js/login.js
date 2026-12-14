@@ -41,6 +41,7 @@ function carregarUltimoAcessoLogin() {
 (function redirectIfLoggedIn() {
   const token = localStorage.getItem('token');
   if (!token) return;
+  sincronizarCookieSessao(token);
 
   const user = (() => {
     try {
@@ -87,10 +88,21 @@ function notificarSessaoCozinhaNoElectron(token) {
   }
 }
 
+function sincronizarCookieSessao(token) {
+  try {
+    if (token) {
+      document.cookie = 'cds_token=' + encodeURIComponent(token) + '; Path=/; SameSite=Lax; Max-Age=' + String(8 * 60 * 60);
+    } else {
+      document.cookie = 'cds_token=; Path=/; SameSite=Lax; Max-Age=0';
+    }
+  } catch (_e) { /* ignore */ }
+}
+
 function concluirPosLogin(data) {
   invalidarContextoEmpresaDaSessaoAnterior();
   localStorage.setItem('token', data.token);
   localStorage.setItem('user', JSON.stringify(data.user));
+  sincronizarCookieSessao(data.token);
 
   const destino = typeof obterDestinoPosLogin === 'function'
     ? obterDestinoPosLogin(data.user)
@@ -161,8 +173,12 @@ $('#loginForm').on('submit', function (e) {
     success: function (data) {
       salvarUltimoAcessoLogin(username, password);
       invalidarContextoEmpresaDaSessaoAnterior();
+      localStorage.removeItem('token');
+      localStorage.removeItem('user');
+      sincronizarCookieSessao(null);
       localStorage.setItem('token', data.token);
       localStorage.setItem('user', JSON.stringify(data.user));
+      sincronizarCookieSessao(data.token);
       publicarLoginDuration(true);
 
       const precisaTrocar = !!(

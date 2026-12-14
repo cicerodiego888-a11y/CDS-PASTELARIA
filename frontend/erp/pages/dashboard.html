@@ -142,19 +142,35 @@
     </section>
   </div>
 
-  <!-- BLOCO 4 + 5 — Saúde e Atividade -->
-  <div class="cc-lower-split">
-    <section class="cc-panel" data-component="DashboardHealth" aria-label="Saúde da plataforma">
-      <div class="cc-section-title"><i class="fas fa-heartbeat"></i> Saúde da plataforma</div>
-      <div class="cc-health-grid" id="ccHealthGrid">
-        <div class="cc-health">
-          <div class="cc-health__left"><i class="fas fa-brain"></i><span>MIIP</span></div>
-          <span class="cc-health__badge" data-tone="muted"><span class="cc-health__dot"></span> —</span>
+  <!-- BLOCO 4 + 5 — Cozinha/Bar tempo real e Atividade -->
+  <div class="cc-lower-split cc-lower-split--cozinha-bar">
+    <section class="cc-panel cc-panel--cozinha" data-component="DashboardCozinha" aria-label="Cozinha e Bar em tempo real">
+      <div class="cc-section-title"><i class="fas fa-utensils"></i> Cozinha e Bar · tempo real</div>
+      <div class="cc-cozinha-metricas" id="ccCozinhaMetricas" aria-live="polite" aria-label="Métricas de tempo da cozinha e do bar">
+        <div class="cc-cozinha-metricas__head">
+          <span><i class="fas fa-clock"></i> Indicadores do turno</span>
+          <span class="cc-cozinha-metricas__badge" data-tone="muted">—</span>
+        </div>
+        <div class="cc-cozinha-metricas__grid">
+          <div class="cc-cozinha-kpi"><span class="cc-cozinha-kpi__label">Preparo médio</span><strong>—</strong></div>
+          <div class="cc-cozinha-kpi"><span class="cc-cozinha-kpi__label">Espera média</span><strong>—</strong></div>
+          <div class="cc-cozinha-kpi"><span class="cc-cozinha-kpi__label">Aguardando</span><strong>—</strong></div>
+          <div class="cc-cozinha-kpi"><span class="cc-cozinha-kpi__label">Em preparo</span><strong>—</strong></div>
+        </div>
+        <div class="cc-cozinha-setores" id="ccCozinhaSetores"></div>
+      </div>
+      <div class="cc-cozinha-chart" aria-label="Gráfico em tempo real da cozinha e do bar">
+        <div class="cc-cozinha-chart__head">
+          <span>Fluxo ao vivo</span>
+          <small id="ccCozinhaChartLegenda">Preparo · Espera · Fila</small>
+        </div>
+        <div class="cc-cozinha-chart__canvas-wrap">
+          <canvas id="ccCozinhaChart" height="160"></canvas>
         </div>
       </div>
     </section>
 
-    <section class="cc-panel" data-component="DashboardTimeline" aria-label="Atividade recente">
+    <section class="cc-panel cc-panel--timeline" data-component="DashboardTimeline" aria-label="Atividade recente">
       <div class="cc-section-title"><i class="fas fa-stream"></i> Atividade recente</div>
       <div id="ccTimeline">
         <div class="cc-timeline-empty">Carregando…</div>

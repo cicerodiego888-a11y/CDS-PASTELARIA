@@ -717,6 +717,9 @@
   function pintarCarrinho(estado) {
     const lista = $('mp-carrinho-lista');
     if (!lista) return;
+    const podeEditarCarrinho = typeof root.temPermissaoIndividual !== 'function'
+      ? false
+      : root.temPermissaoIndividual('pedidos_criar') || root.temPermissaoIndividual('pedidos_editar');
     if (!estado.itens.length) {
       lista.innerHTML = '<p class="mp-ajuda">Nenhum item. Volte aos produtos para adicionar.</p>';
     } else {
@@ -726,19 +729,19 @@
           <small>${escapar(item.produto_codigo || '')}</small>
           <div class="mp-linha">
             <label>Qtd
-              <input class="mp-campo mp-edit-qtd" data-editor="${escapar(item.editor_id)}" type="number" min="1" step="1" value="${escapar(item.quantidade)}">
+              <input class="mp-campo mp-edit-qtd" data-editor="${escapar(item.editor_id)}" type="number" min="1" step="1" value="${escapar(item.quantidade)}" ${podeEditarCarrinho ? '' : 'disabled'}>
             </label>
             <label>Valor
-              <input class="mp-campo mp-edit-preco" data-editor="${escapar(item.editor_id)}" type="number" min="0" step="0.01" value="${escapar(item.preco_unitario)}" ${Number(item.personalizacao_ingredientes_snapshot) === 1 ? 'readonly' : ''}>
+              <input class="mp-campo mp-edit-preco" data-editor="${escapar(item.editor_id)}" type="number" min="0" step="0.01" value="${escapar(item.preco_unitario)}" ${Number(item.personalizacao_ingredientes_snapshot) === 1 ? 'readonly' : ''} ${podeEditarCarrinho ? '' : 'disabled'}>
             </label>
           </div>
           <div class="mp-linha">
             <label>Desc. %
-              <input class="mp-campo mp-edit-desc" data-editor="${escapar(item.editor_id)}" type="number" min="0" max="100" step="0.01" value="${escapar(item.desconto_percentual || 0)}">
+              <input class="mp-campo mp-edit-desc" data-editor="${escapar(item.editor_id)}" type="number" min="0" max="100" step="0.01" value="${escapar(item.desconto_percentual || 0)}" ${podeEditarCarrinho ? '' : 'disabled'}>
             </label>
             <span>Subtotal <strong>${dinheiro(item.subtotal)}</strong></span>
           </div>
-          <button type="button" class="mp-btn mp-remover" data-editor="${escapar(item.editor_id)}">Remover</button>
+          ${podeEditarCarrinho ? `<button type="button" class="mp-btn mp-remover" data-editor="${escapar(item.editor_id)}">Remover</button>` : ''}
         </article>
       `).join('');
     }
@@ -810,7 +813,10 @@
     if (root.CdsMobileOperacao) root.CdsMobileOperacao.salvarPedido(estado);
     const gravarBtn = $('mp-gravar');
     if (gravarBtn) {
-      gravarBtn.disabled = estado.enviando;
+      const podeCriar = typeof root.temPermissaoIndividual !== 'function'
+        || root.temPermissaoIndividual('pedidos_criar');
+      gravarBtn.hidden = !podeCriar;
+      gravarBtn.disabled = estado.enviando || !podeCriar;
       gravarBtn.textContent = estado.enviando ? 'Gravando…' : 'Gravar pedido';
     }
   }
@@ -846,7 +852,7 @@
   async function consultarMesa(mesaId, fetchFn, headers) {
     let resp;
     try {
-      resp = await fetchFn(apiUrl() + '/mesas/' + mesaId + '/atendimento', { headers });
+      resp = await fetchFn(apiUrl() + '/mesas/operacoes/pedido?mesa_id=' + encodeURIComponent(mesaId), { headers });
     } catch (_erro) {
       return { ok: false, rede: true, mensagem: 'Sem conexão para confirmar a mesa. O pedido não será gravado até a confirmação.' };
     }
@@ -894,7 +900,13 @@
       }
     }
     const pdv = $('mp-enviar-pdv');
-    if (pdv) pdv.hidden = !!estado.mesaId;
+    if (pdv) {
+      const podePrepararPdv = typeof root.podeAbrirPDV === 'function'
+        ? !!root.podeAbrirPDV()
+        : (typeof root.temPermissaoIndividual === 'function'
+          && (root.temPermissaoIndividual('pdv') || root.temPermissaoIndividual('caixa')));
+      pdv.hidden = !!estado.mesaId || !podePrepararPdv;
+    }
     const acoes = $('mp-mesa-acoes');
     if (acoes) acoes.hidden = !(estado.mesaId && confirmado);
     const conferir = $('mp-mesa-conferir');
@@ -911,6 +923,34 @@
   async function iniciar() {
     if (!documentoAtual() || !$('mp-app')) return;
     if (!exigirSessao()) return;
+    if (typeof root.carregarSessaoVerificada === 'function') {
+      const usuarioVerificado = await root.carregarSessaoVerificada();
+      if (!usuarioVerificado) {
+        if (root.location) root.location.replace('/login?next=/mobile-pedido');
+        return;
+      }
+      if (!root.temPermissaoIndividual('pedidos_visualizar')
+        && !root.temPermissaoIndividual('pedidos_criar')
+        && !root.temPermissaoIndividual('pedidos_editar')
+        && !root.temPermissaoIndividual('pedidos_cancelar')
+        && !root.temPermissaoIndividual('pedidos_enviar_cozinha')) {
+        root.location.replace('/mobile/');
+        return;
+      }
+      const linkPdv = root.document.querySelector('.mp-modulos a[href="/mobile-pdv/"]');
+      if (linkPdv) {
+        const podePdv = typeof root.podeAbrirPDV === 'function'
+          ? !!root.podeAbrirPDV()
+          : (root.temPermissaoIndividual('pdv') || root.temPermissaoIndividual('caixa'));
+        linkPdv.hidden = !podePdv;
+      }
+      if (root.MobileGarcomProntos && typeof root.MobileGarcomProntos.iniciar === 'function') {
+        root.MobileGarcomProntos.iniciar();
+      }
+    } else {
+      root.location.replace('/login?next=/mobile-pedido');
+      return;
+    }
     const estado = criarEstado();
     estado.mesaId = mesaDaUrl();
     const guardado = root.CdsMobileOperacao ? root.CdsMobileOperacao.lerPedido(estado.mesaId) : null;

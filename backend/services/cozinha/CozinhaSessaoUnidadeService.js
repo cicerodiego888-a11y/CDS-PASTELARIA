@@ -12,6 +12,11 @@ const {
   isAdminOperacional,
   parsePositiveInteger
 } = require('./cozinhaAuthUnidade');
+const {
+  exigirSetor,
+  normalizarSetor,
+  sugerirSetorPorCodigoUnidade
+} = require('./cozinhaSetores');
 
 function erro(mensagem, statusCode, codigo, extras = {}) {
   const err = new Error(mensagem);
@@ -53,11 +58,11 @@ function exigirUsuario(user) {
 /**
  * Claims permitidas na reemissão (whitelist — não copia claims privilegiadas arbitrárias).
  */
-function montarClaimsSessao(user, unidadeCozinhaId) {
+function montarClaimsSessao(user, unidadeCozinhaId, setorKds) {
   const id = Number(user.id || user.usuario_id);
   const terminal = parsePositiveInteger(user.terminal_id);
   const caixa = parsePositiveInteger(user.caixa_sessao_id);
-  return {
+  const claims = {
     id,
     usuario_id: id,
     username: user.username,
@@ -69,13 +74,16 @@ function montarClaimsSessao(user, unidadeCozinhaId) {
     caixa_sessao_id: caixa,
     unidade_cozinha_id: unidadeCozinhaId
   };
+  const setor = normalizarSetor(setorKds);
+  if (setor) claims.setor_kds = setor;
+  return claims;
 }
 
 /**
  * Preserva o `exp` original do token quando possível (não amplia nem reduz por conveniência).
  * Fallback: mesma política do login (`8h`) se não houver exp legível.
  */
-function emitirJwtComUnidade({ user, unidadeCozinhaId, tokenAtual }) {
+function emitirJwtComUnidade({ user, unidadeCozinhaId, setorKds, tokenAtual }) {
   if (!JWT_SECRET) {
     throw erro(
       'Autenticação indisponível: JWT_SECRET não configurado.',
@@ -83,7 +91,7 @@ function emitirJwtComUnidade({ user, unidadeCozinhaId, tokenAtual }) {
       'JWT_SECRET_AUSENTE'
     );
   }
-  const claims = montarClaimsSessao(user, unidadeCozinhaId);
+  const claims = montarClaimsSessao(user, unidadeCozinhaId, setorKds);
   let expAbs = null;
   if (tokenAtual) {
     try {
@@ -146,10 +154,14 @@ async function listarUnidadesDisponiveis({ user, empresaId }, opts = {}) {
     `, [usuario.id, empId]);
   }
 
-  const unidades = (rows || []).map((r) => ({
-    id: Number(r.id),
-    codigo: r.codigo != null ? String(r.codigo) : null
-  }));
+  const unidades = (rows || []).map((r) => {
+    const codigo = r.codigo != null ? String(r.codigo) : null;
+    return {
+      id: Number(r.id),
+      codigo,
+      setor_sugerido: sugerirSetorPorCodigoUnidade(codigo)
+    };
+  });
 
   let codigo;
   let mensagem;
@@ -186,6 +198,7 @@ async function selecionarUnidadeSessao({
   user,
   empresaId,
   unidadeCozinhaIdRaw,
+  setorKdsRaw,
   tokenAtual
 }, opts = {}) {
   const db = conn(opts);
@@ -207,9 +220,22 @@ async function selecionarUnidadeSessao({
     );
   }
 
+  const unidadeRow = await all(db, `
+    SELECT id, codigo FROM cozinha_unidades
+    WHERE id = ? AND empresa_id = ? AND ativo = 1
+    LIMIT 1
+  `, [unidadeValidada, empId]);
+  const codigoUnidade = unidadeRow[0] && unidadeRow[0].codigo != null
+    ? String(unidadeRow[0].codigo)
+    : null;
+  const setorInformado = normalizarSetor(setorKdsRaw);
+  const setorKds = setorInformado || sugerirSetorPorCodigoUnidade(codigoUnidade);
+  exigirSetor(setorKds);
+
   const token = emitirJwtComUnidade({
     user: usuario,
     unidadeCozinhaId: unidadeValidada,
+    setorKds,
     tokenAtual
   });
 
@@ -223,7 +249,8 @@ async function selecionarUnidadeSessao({
     permissoes: Array.isArray(usuario.permissoes) ? usuario.permissoes : [],
     terminal_id: parsePositiveInteger(usuario.terminal_id),
     caixa_sessao_id: parsePositiveInteger(usuario.caixa_sessao_id),
-    unidade_cozinha_id: unidadeValidada
+    unidade_cozinha_id: unidadeValidada,
+    setor_kds: setorKds
   };
 
   return {
@@ -231,6 +258,7 @@ async function selecionarUnidadeSessao({
     token,
     user: userOut,
     unidade_cozinha_id: unidadeValidada,
+    setor_kds: setorKds,
     empresa_id: empId
   };
 }

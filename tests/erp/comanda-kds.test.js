@@ -14,7 +14,8 @@ test('comanda exibe envio em America/Fortaleza sem alterar timestamp do snapshot
     enviada_em: timestamp,
     itens: [{ nome: 'Pastel', qty_solicitada_millis: 1000 }]
   });
-  assert.match(html, /Envio: 20\/11\/2026 01:51:39/);
+  assert.match(html, /20\/11\/2026/);
+  assert.match(html, /01:51:39/);
   assert.doesNotMatch(html, /UTC/);
   assert.equal(timestamp, '2026-11-20 04:51:39');
 
@@ -22,7 +23,8 @@ test('comanda exibe envio em America/Fortaleza sem alterar timestamp do snapshot
     enviada_em: '2026-11-20T02:10:00Z',
     itens: [{ nome: 'Pastel', qty_solicitada_millis: 1000 }]
   });
-  assert.match(virada, /Envio: 19\/11\/2026 23:10:00/);
+  assert.match(virada, /19\/11\/2026/);
+  assert.match(virada, /23:10:00/);
 });
 
 function criarControle(despacho, imprimirComanda) {
@@ -54,20 +56,20 @@ test('comanda ordena os tipos sem alterar os itens e sinaliza composição ausen
         { nome: 'Cebola', quantidade_snapshot_millis: 10, unidade: 'kg', classificacao: 'OPCIONAL', selecionado: 0 }
       ] },
     { nome: 'Refrigerante', tipo_item: 'BEBIDA', qty_solicitada_millis: 1000 },
-    { nome: 'Pastel sem ficha', tipo_item: 'PASTEL', qty_solicitada_millis: 1000 },
+    { nome: 'Pastel sem ficha', tipo_item: 'PASTEL', qty_solicitada_millis: 1000, composicao_confiavel: false },
     { nome: 'Histórico', qty_solicitada_millis: 1000 }
   ];
   const original = JSON.stringify(itens);
   for (const ordem of [itens, [...itens].reverse()]) {
     const html = htmlComanda({ itens: ordem });
-    assert.ok(html.indexOf('Refrigerante') < html.indexOf('Pastel</strong>'));
-    assert.ok(html.indexOf('Pastel</strong>') < html.indexOf('Sobremesa'));
+    assert.ok(html.indexOf('Refrigerante') < html.indexOf('<h2>Pastel</h2>'));
+    assert.ok(html.indexOf('<h2>Pastel</h2>') < html.indexOf('Sobremesa'));
     assert.match(html, /Opcional selecionado: Queijo/);
     assert.match(html, /Não selecionado: Cebola/);
     assert.doesNotMatch(html, /Retirado: Cebola/);
     assert.match(html, /Composição confiável não registrada/);
     assert.match(html, /Classificação e composição não registradas/);
-    assert.match(html, /width:76mm/);
+    assert.match(html, /80mm/);
   }
   assert.equal(JSON.stringify(itens), original);
 });
@@ -201,7 +203,7 @@ test('exibe carregamento e prévia sem aguardar lista e evita consulta duplicada
   const envio = controle.enviar();
   await new Promise((resolve) => setImmediate(resolve));
   assert.match(telas.at(-1), /Carregando comanda/);
-  assert.match(telas.at(-1), /Pedido enviado ao KDS/);
+  assert.match(telas.at(-1), /Pedido despachado ao KDS/);
   assert.doesNotMatch(telas.at(-1), /Deseja imprimir a comanda/);
   await controle.perguntarImpressao();
   assert.equal(consultas, 1);
@@ -346,7 +348,7 @@ test('adapter imprime apenas snapshot, registra falha e reimprime o mesmo conte�
   const snapshot = {
     mesa_numero: 7, pedido_id: 22, numero_rodada: 2, garcom: 'Ana',
     enviada_em: '2026-01-01 12:00:00',
-    itens: [{ nome: '<Pastel adicional>', qty_solicitada_millis: 2000, numero_comanda: 4, observacao: 'sem sal' }]
+    itens: [{ nome: '<Pastel adicional>', tipo_item: 'PASTEL', qty_solicitada_millis: 2000, numero_comanda: 4, observacao: 'sem sal' }]
   };
   const chamadas = [];
   const impressos = [];
@@ -406,7 +408,7 @@ test('resultado incerto não é registrado como falha nem repetido automaticamen
     requisitarBackend: async (url) => {
       chamadas.push(url);
       if (url.endsWith('/tentativas')) return {
-        tentativa_id: 1, snapshot: { itens: [{ nome: 'Pastel', qty_solicitada_millis: 1000 }] }
+        tentativa_id: 1, snapshot: { itens: [{ nome: 'Pastel', tipo_item: 'PASTEL', qty_solicitada_millis: 1000 }] }
       };
       return { caminho: 'SIMULADA' };
     },

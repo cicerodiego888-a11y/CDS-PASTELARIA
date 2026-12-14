@@ -47,6 +47,8 @@ function loadCaixa() {
   carregarCaixaAberto();
 }
 
+let caixaResumoAtual = null;
+
 function dinheiro(v) {
   return formatCurrency(Number(v || 0));
 }
@@ -126,6 +128,7 @@ function renderStatusCaixa(resumo) {
 }
 
 function renderAbrirCaixa() {
+  caixaResumoAtual = null;
   $('.modal-backdrop').remove();
   $('body').removeClass('modal-open').css('padding-right', '');
 
@@ -207,6 +210,7 @@ function pegarValorCampo(id) {
 }
 
 function renderCaixaAberto(resumo) {
+  caixaResumoAtual = resumo || null;
   // Limpar qualquer modal remanescente e backdrop
   $('.modal-backdrop').remove();
   $('body').removeClass('modal-open').css('padding-right', '');
@@ -322,13 +326,35 @@ function renderCaixaAberto(resumo) {
       </div>
 
       <div class="card-body">
-        <p>Informe abaixo o dinheiro físico contado na gaveta.</p>
+        ${(() => {
+          const s = (resumo && resumo.sessao) || {};
+          const empresaId = resumo && resumo.empresa_id != null ? resumo.empresa_id : s.empresa_id;
+          const empNome = (typeof CdsEmpresaContexto !== 'undefined' && CdsEmpresaContexto.empresaAtivaNome)
+            ? CdsEmpresaContexto.empresaAtivaNome() : '';
+          return `<div class="alert alert-secondary py-2 mb-3" id="fechamento-identificacao">
+            <small>
+              <strong>Empresa:</strong> ${empresaId != null ? '#' + empresaId : '--'}${empNome ? ' — ' + empNome : ''}
+              &nbsp;|&nbsp; <strong>Funcionário:</strong> #${s.operador_id != null ? s.operador_id : '--'}
+              &nbsp;|&nbsp; <strong>Terminal:</strong> #${s.terminal_id != null ? s.terminal_id : '--'}
+              &nbsp;|&nbsp; <strong>Abertura:</strong> ${s.aberto_em ? formatarHora(s.aberto_em) : '--:--'}
+            </small>
+          </div>`;
+        })()}
+        <p>Informe abaixo o dinheiro físico contado na gaveta. Os valores esperados por forma de pagamento estão nos cartões acima.</p>
 
         <label>Dinheiro contado no caixa</label>
-        <input type="text" inputmode="decimal" id="valor-fechamento" class="form-control mb-3" placeholder="Ex: 100,00">
+        <input type="text" inputmode="decimal" id="valor-fechamento" class="form-control mb-2" placeholder="Ex: 100,00">
+        <div id="previsao-divergencia" class="mb-2" style="display:none;"></div>
 
-        <label>Observação</label>
+        <label>Observação / Justificativa <small class="text-muted">(obrigatória se houver divergência)</small></label>
         <textarea id="observacao-fechamento" class="form-control mb-3"></textarea>
+
+        <div class="form-check mb-3">
+          <input class="form-check-input" type="checkbox" id="fechamento-excepcional">
+          <label class="form-check-label" for="fechamento-excepcional">
+            Fechamento excepcional <small class="text-muted">(exige permissão específica e justificativa)</small>
+          </label>
+        </div>
 
         <button type="button" class="btn btn-danger" onclick="fecharCaixa()">
           Fechar Caixa
@@ -336,6 +362,12 @@ function renderCaixaAberto(resumo) {
       </div>
     </div>
   `);
+
+  // Prévia de divergência (informativa — o cálculo oficial é do backend)
+  setTimeout(() => {
+    $('#valor-fechamento').off('input.previaFech').on('input.previaFech', atualizarPreviaDivergenciaFechamento);
+    atualizarPreviaDivergenciaFechamento();
+  }, 300);
 
   // Forçar foco no campo de fechamento após renderizar
   setTimeout(() => {
@@ -457,15 +489,39 @@ function imprimirCupomFechamentoCaixa(html) {
   }, 300);
 }
 
+function atualizarPreviaDivergenciaFechamento() {
+  const $previa = $('#previsao-divergencia');
+  if (!$previa.length || !caixaResumoAtual) return;
+  const contado = pegarValorCampo('#valor-fechamento');
+  if (!Number.isFinite(contado) || contado <= 0) {
+    $previa.hide().empty();
+    return;
+  }
+  const esperado = Number((caixaResumoAtual.dinheiro || {}).dinheiro_esperado || 0);
+  const dif = Math.round((contado - esperado) * 100) / 100;
+  if (Math.abs(dif) <= 0.004) {
+    $previa.removeClass('alert-warning alert-danger').addClass('alert-success')
+      .html(`<strong>Sem divergência</strong> — contado ${dinheiro(contado)} = esperado ${dinheiro(esperado)}`)
+      .show();
+    return;
+  }
+  const cls = dif > 0 ? 'alert-info' : 'alert-danger';
+  $previa.removeClass('alert-success alert-info alert-danger').addClass(cls)
+    .html(`<strong>Divergência ${dif > 0 ? 'positiva' : 'negativa'}:</strong> ${dinheiro(Math.abs(dif))} (contado ${dinheiro(contado)} × esperado ${dinheiro(esperado)}). <strong>Justificativa obrigatória.</strong>`)
+    .show();
+}
+
 function fecharCaixa() {
   const valorFechamento = pegarValorCampo('#valor-fechamento');
   const observacao = $('#observacao-fechamento').val();
+  const excepcional = $('#fechamento-excepcional').is(':checked');
 
   if (!confirm('Tem certeza que deseja fechar o caixa?')) return;
 
   enviarOperacaoCaixa(PERMISSOES_CAIXA.FECHAR, '/caixa/fechar', {
     valor_informado: valorFechamento,
-    observacao
+    observacao,
+    excepcional: excepcional ? 1 : 0
   }, {
     global: false,
     senha: {

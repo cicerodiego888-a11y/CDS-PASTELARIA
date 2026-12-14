@@ -331,12 +331,152 @@ function wrapApiSqlite(api, opts = {}) {
 }
 
 /**
+ * Blindagem contra FATAL `napi_throw` do node-sqlite3.
+ *
+ * Defeito upstream conhecido (node-sqlite3 #1365/#1381, node-addon-api#975):
+ * TODO callback JS invocado pelo código nativo passa por TRY_CATCH_CALL →
+ * Napi::Function::Call → napi_call_function. Se o callback lançar exceção,
+ * napi_call_function retorna napi_pending_exception e
+ * Error::ThrowAsJavaScriptException() chama napi_throw com exceção já
+ * pendente → napi_pending_exception → NAPI_FATAL_IF_FAILED →
+ * napi_fatal_error → "FATAL ERROR: Error::ThrowAsJavaScriptException
+ * napi_throw" e o processo inteiro morre.
+ *
+ * A build empacotada (node-addon-api 4.3.0, sem NAPI_CPP_EXCEPTIONS e sem
+ * NODE_API_SWALLOW_UNTHROWABLE_EXCEPTIONS) não tem proteção para isso.
+ *
+ * Camadas aplicadas aqui:
+ *  1. emit('error') sem ouvinte → registrado e engolido (EventEmitter
+ *     lançaria exceção dentro do callback N-API).
+ *  2. emit() de qualquer evento → exceção de listener contida e logada
+ *     (trace/profile/change/open/close também cruzam a fronteira N-API).
+ *  3. Todo argumento-função passado aos métodos nativos/JS do sqlite3
+ *     (run/get/all/each/exec/close/serialize/parallelize/bind/reset/
+ *     finalize/step/finish/prepare/backup...) é envolvido em try/catch:
+ *     a exceção é logada com stack e NÃO propaga para a fronteira N-API.
+ *     Sem isso, qualquer throw em callback de banco derrubava o processo.
+ */
+function callbackBlindadoSqlite3(fn, rotulo) {
+  if (typeof fn !== 'function' || fn.__cdsCallbackBlindadoSqlite3) return fn;
+  function callbackBlindado(...args) {
+    try {
+      return fn.apply(this, args);
+    } catch (err) {
+      console.error(
+        `[SQLITE3][CALLBACK] exceção contida em callback nativo (${rotulo}) `
+        + '— antes disso causava FATAL napi_throw e derrubava o processo:',
+        err && err.stack ? err.stack : err
+      );
+      return undefined;
+    }
+  }
+  callbackBlindado.__cdsCallbackBlindadoSqlite3 = true;
+  return callbackBlindado;
+}
+
+function envolverCallbacksEmArgs(args, rotulo) {
+  let alterado = false;
+  const resultado = args.map((arg) => {
+    if (typeof arg === 'function') {
+      alterado = true;
+      return callbackBlindadoSqlite3(arg, rotulo);
+    }
+    return arg;
+  });
+  return alterado ? resultado : args;
+}
+
+function blindarMetodoSqlite3(proto, nome, rotulo) {
+  if (!proto) return;
+  const original = proto[nome];
+  if (typeof original !== 'function' || original.__cdsMetodoBlindadoSqlite3) return;
+  const blindado = function metodoBlindadoSqlite3(...args) {
+    return original.apply(this, envolverCallbacksEmArgs(args, `${rotulo}.${nome}`));
+  };
+  blindado.__cdsMetodoBlindadoSqlite3 = true;
+  proto[nome] = blindado;
+}
+
+function envolverConstrutorCallbacksSqlite3(ctor, nome) {
+  if (typeof ctor !== 'function' || ctor.__cdsCtorCallbacksBlindados) return ctor;
+  function ConstrutorBlindadoSqlite3(...args) {
+    return new ctor(...envolverCallbacksEmArgs(args, `new ${nome}`));
+  }
+  ConstrutorBlindadoSqlite3.prototype = ctor.prototype;
+  ConstrutorBlindadoSqlite3.__cdsCtorCallbacksBlindados = true;
+  return ConstrutorBlindadoSqlite3;
+}
+
+function instalarBlindagemErroNativoSqlite3(sqlite3) {
+  if (!sqlite3 || sqlite3.__cdsBlindagemEmit) return sqlite3;
+  for (const nomeClasse of ['Database', 'Statement', 'Backup']) {
+    const proto = sqlite3[nomeClasse] && sqlite3[nomeClasse].prototype;
+    if (!proto || proto.__cdsEmitBlindado) continue;
+    const emitOriginal = proto.emit;
+    if (typeof emitOriginal !== 'function') continue;
+    proto.emit = function emitBlindadoSqlite3(tipo, ...args) {
+      if (tipo === 'error') {
+        const temOuvinte = !!(this._events && this._events.error);
+        if (!temOuvinte) {
+          const err = args[0];
+          console.error(
+            `[SQLITE3][${nomeClasse}] evento 'error' sem ouvinte interceptado (evita FATAL napi_throw):`,
+            err && err.stack ? err.stack : err
+          );
+          return false;
+        }
+      }
+      try {
+        return emitOriginal.call(this, tipo, ...args);
+      } catch (err) {
+        console.error(
+          `[SQLITE3][${nomeClasse}] exceção em listener de evento '${tipo}' contida `
+          + '(evita FATAL napi_throw):',
+          err && err.stack ? err.stack : err
+        );
+        return false;
+      }
+    };
+    proto.__cdsEmitBlindado = true;
+  }
+
+  // Métodos nativos que recebem callbacks invocados via fronteira N-API.
+  const dbProto = sqlite3.Database && sqlite3.Database.prototype;
+  const stmtProto = sqlite3.Statement && sqlite3.Statement.prototype;
+  const backupProto = sqlite3.Backup && sqlite3.Backup.prototype;
+  for (const nome of ['close', 'exec', 'wait', 'loadExtension', 'serialize', 'parallelize']) {
+    blindarMetodoSqlite3(dbProto, nome, 'Database');
+  }
+  // Métodos JS (sqlite3.js) — envolvem o callback antes de normalizeMethod,
+  // cobrindo também o errBack interno passado ao construtor de Statement.
+  for (const nome of ['prepare', 'run', 'get', 'all', 'each', 'map', 'backup']) {
+    blindarMetodoSqlite3(dbProto, nome, 'Database');
+  }
+  for (const nome of ['bind', 'get', 'run', 'all', 'each', 'reset', 'finalize']) {
+    blindarMetodoSqlite3(stmtProto, nome, 'Statement');
+  }
+  for (const nome of ['step', 'finish']) {
+    blindarMetodoSqlite3(backupProto, nome, 'Backup');
+  }
+
+  // Construtores: callback de abertura do Database e callbacks de
+  // Statement/Backup passados diretamente.
+  if (sqlite3.Database) sqlite3.Database = envolverConstrutorCallbacksSqlite3(sqlite3.Database, 'Database');
+  if (sqlite3.Statement) sqlite3.Statement = envolverConstrutorCallbacksSqlite3(sqlite3.Statement, 'Statement');
+  if (sqlite3.Backup) sqlite3.Backup = envolverConstrutorCallbacksSqlite3(sqlite3.Backup, 'Backup');
+
+  sqlite3.__cdsBlindagemEmit = true;
+  return sqlite3;
+}
+
+/**
  * Envolve sqlite3.Database / verbose / cached.
  * forcarRecusaOficial=true: sempre bloqueia oficial (helpers de teste).
  * Caso contrário: só bloqueia em contexto protegido.
  */
 function instalarGuardiaoSqlite3(opts = {}) {
   const sqlite3 = require('sqlite3');
+  instalarBlindagemErroNativoSqlite3(sqlite3);
   const forcar = opts.forcarRecusaOficial === true
     || String(process.env.CDS_TEST_ISOLATION || '') === '1';
   wrapApiSqlite(sqlite3, { forcarRecusaOficial: forcar });
@@ -375,6 +515,8 @@ module.exports = {
   resolverCaminhoBancoOperacional,
   rejeitarCaminhoClienteBanco,
   instalarGuardiaoSqlite3,
+  instalarBlindagemErroNativoSqlite3,
+  callbackBlindadoSqlite3,
   wrapApiSqlite,
   erroBloqueio
 };

@@ -14,12 +14,18 @@ const CODIGOS_BLOQUEIO = Object.freeze({
   SELETOR_AUTOMATICO_NAO_APLICA: 'SELETOR_AUTOMATICO_NAO_APLICA',
   CARRINHO_INVALIDO: 'CARRINHO_INVALIDO',
   TIPO_SALDO_INDETERMINADO: 'TIPO_SALDO_INDETERMINADO',
-  CAIXA_INCOMPATIVEL: 'CAIXA_INCOMPATIVEL'
+  CAIXA_INCOMPATIVEL: 'CAIXA_INCOMPATIVEL',
+  EMPRESA_NAO_AUTORIZADA: 'EMPRESA_NAO_AUTORIZADA',
+  EMPRESA_NAO_ELEGIVEL: 'EMPRESA_NAO_ELEGIVEL',
+  EMPRESA_SEM_CAPACIDADE: 'EMPRESA_SEM_CAPACIDADE',
+  EMPRESA_SELECAO_DIVERGENTE: 'EMPRESA_SELECAO_DIVERGENTE',
+  SELECAO_EMPRESA_INVALIDA: 'SELECAO_EMPRESA_INVALIDA'
 });
 
 const JUSTIFICATIVAS = Object.freeze({
   MATRIZ_ATENDE: 'MATRIZ_ATENDE',
-  FILIAL_ORDEM_ID: 'FILIAL_ORDEM_ID'
+  FILIAL_ORDEM_ID: 'FILIAL_ORDEM_ID',
+  SELECAO_MANUAL_OPERADOR: 'SELECAO_MANUAL_OPERADOR'
 });
 
 /**
@@ -109,8 +115,61 @@ function selecionarEmpresaCapacidade(entrada = {}) {
   };
 }
 
+/**
+ * PDV MULTIEMPRESA — seleção manual do operador.
+ * A empresa escolhida é a autoridade da venda; a capacidade apenas valida.
+ * Nunca substitui a escolha por outra empresa e nunca divide o carrinho.
+ *
+ * @param {{ empresaId: number, porEmpresa?: Array }} entrada
+ */
+function selecionarEmpresaManual(entrada = {}) {
+  const empresaId = Number(entrada.empresaId);
+  const porEmpresa = Array.isArray(entrada.porEmpresa) ? entrada.porEmpresa : [];
+  const row = porEmpresa.find((e) => Number(e && e.empresaId) === empresaId) || null;
+
+  if (!row) {
+    return {
+      selecionada: null,
+      bloqueio: {
+        codigo: CODIGOS_BLOQUEIO.EMPRESA_NAO_AUTORIZADA,
+        mensagem: `A empresa ${empresaId} não está ativa ou não está disponível para venda neste operador.`
+      }
+    };
+  }
+  if (row.elegivel === false) {
+    const motivos = (row.motivosInelegibilidade || []).join(', ');
+    return {
+      selecionada: null,
+      bloqueio: {
+        codigo: CODIGOS_BLOQUEIO.EMPRESA_NAO_ELEGIVEL,
+        mensagem: `A empresa ${empresaId} não é elegível para esta venda${motivos ? ` (${motivos})` : ''}. Selecione uma empresa autorizada.`,
+        empresa_id: empresaId
+      }
+    };
+  }
+  if (row.atendeIntegralmente !== true) {
+    return {
+      selecionada: null,
+      bloqueio: {
+        codigo: CODIGOS_BLOQUEIO.EMPRESA_SEM_CAPACIDADE,
+        mensagem: `A empresa ${empresaId} não consegue atender integralmente ao pedido. A venda não será dividida entre CNPJs nem transferida silenciosamente para outra empresa.`,
+        empresa_id: empresaId,
+        gargalos: row.gargalos || []
+      }
+    };
+  }
+  return {
+    selecionada: {
+      empresaId,
+      justificativa: JUSTIFICATIVAS.SELECAO_MANUAL_OPERADOR
+    },
+    bloqueio: null
+  };
+}
+
 module.exports = {
   selecionarEmpresaCapacidade,
+  selecionarEmpresaManual,
   CODIGOS_BLOQUEIO,
   JUSTIFICATIVAS
 };

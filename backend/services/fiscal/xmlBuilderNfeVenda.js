@@ -14,7 +14,9 @@ const {
   gerarCodigoNumerico,
   gerarChaveAcesso,
   xmlEscape,
-  compactarXml
+  compactarXml,
+  normalizarUfSigla,
+  erroUfInvalida
 } = require('./utils');
 const { extrairNomeEmpresaDoCertificado } = require('./certificateService');
 const {
@@ -459,6 +461,9 @@ function buildNfeXml({ config, venda, itens, numero, dadosNfe = {} }) {
       <verProc>CDGESTAO-NFE-1.0.0</verProc>
     </ide>`;
 
+  const ufEmitenteNormalizada = normalizarUfSigla(config.uf_sigla || config.uf || 'CE');
+  if (!ufEmitenteNormalizada) throw erroUfInvalida(config.uf_sigla || config.uf);
+
   const emit = `
     <emit>
       <CNPJ>${onlyDigits(config.cnpj)}</CNPJ>
@@ -469,7 +474,7 @@ function buildNfeXml({ config, venda, itens, numero, dadosNfe = {} }) {
         <xBairro>${xmlEscape(String(config.bairro || 'CENTRO'))}</xBairro>
         <cMun>${onlyDigits(config.codigo_municipio || '2307304')}</cMun>
         <xMun>${xmlEscape(String(config.municipio_nome || 'JUAZEIRO DO NORTE'))}</xMun>
-        <UF>${xmlEscape(String(config.uf_sigla || 'CE'))}</UF>
+        <UF>${xmlEscape(ufEmitenteNormalizada)}</UF>
         <CEP>${padLeft(onlyDigits(config.cep || '00000000'), 8)}</CEP>
         <cPais>1058</cPais>
         <xPais>BRASIL</xPais>

@@ -6,7 +6,7 @@ window.CDS_DEFAULT_PAGE = 'dashboard';
 
 const CDS_ERP_ASSET_VERSION = (typeof window.CDS_ASSET_VERSION === 'string' && window.CDS_ASSET_VERSION)
     ? window.CDS_ASSET_VERSION
-    : 'p093-http422-dfe';
+    : 'p104-card-cozinha-bar';
 
 function cdsErpAsset(src) {
     const s = String(src || '');
@@ -59,7 +59,8 @@ const CDS_ERP_PAGE_SCRIPTS = Object.freeze({
     'central-faturamento': ['/erp/js/central-faturamento.js'],
     pedidos: ['/erp/js/mesas-lancamento.js', '/erp/js/mesas-conferencia.js', '/erp/js/mesas-venda-consolidada.js', '/erp/js/pedidos.js'],
     mesas: ['/erp/js/mesas-lancamento.js', '/erp/js/mesas-conferencia.js', '/erp/js/mesas-painel.js'],
-    'cozinha-kds': ['/erp/js/cozinha-kds.js'],
+    'cozinha-kds': ['/erp/js/cozinha-kds-push.js', '/erp/js/cozinha-kds.js'],
+    'bar-kds': ['/erp/js/cozinha-kds-push.js', '/erp/js/cozinha-kds.js'],
     'cozinha-gerencial': ['/erp/js/cozinha-gerencial.js'],
     'cozinha-unidades': ['/erp/js/cozinha-unidades.js'],
     'cozinha-roteamento': ['/erp/js/cozinha-roteamento.js'],
@@ -318,6 +319,12 @@ async function loadPage(page) {
         window.CdsCozinhaGerencial.parar();
         window.CdsCozinhaGerencial = null;
     }
+    if (typeof window.pararPollingCozinhaTemposDashboard === 'function') {
+        window.pararPollingCozinhaTemposDashboard();
+    }
+    if (typeof window.destruirGraficoCozinhaDashboard === 'function') {
+        window.destruirGraficoCozinhaDashboard();
+    }
 
     if (!paginaPermitidaPorImplantacao(page)) {
         const msg = typeof mensagemModuloNaoContratado === 'function'
@@ -459,8 +466,12 @@ async function loadPage(page) {
                 : $('#page-content').html('<div class="alert alert-danger">Erro ao carregar o Controle de Mesas.</div>');
         case 'cozinha-kds':
             return typeof loadCozinhaKds === 'function'
-                ? loadCozinhaKds()
+                ? loadCozinhaKds({ setorFixo: 'COZINHA', paginaAtiva: 'cozinha-kds' })
                 : $('#page-content').html('<div class="alert alert-danger">Erro ao carregar o Painel KDS.</div>');
+        case 'bar-kds':
+            return typeof loadCozinhaKds === 'function'
+                ? loadCozinhaKds({ setorFixo: 'BAR', paginaAtiva: 'bar-kds' })
+                : $('#page-content').html('<div class="alert alert-danger">Erro ao carregar o Painel do BAR.</div>');
         case 'cozinha-gerencial':
             return typeof loadCozinhaGerencial === 'function'
                 ? loadCozinhaGerencial()

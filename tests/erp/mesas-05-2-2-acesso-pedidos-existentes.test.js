@@ -203,7 +203,7 @@ describe('acesso ao pedido existente', () => {
       empresaId: 1,
       fetchJson: async (method, caminho) => {
         if (method === 'POST') throw new Error('POST ' + caminho);
-        if (caminho === '/mesas/situacao') {
+        if (caminho === '/mesas/situacao?escopo=estabelecimento') {
           return { itens: [{ id: 1, numero: 1, ativo: true, situacao: 'OCUPADA', atendimento: { id: 9, aberto_em: '2026-11-02 14:45:18' } }] };
         }
         return { atendimento: { id: 9 }, pedidos };

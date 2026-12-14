@@ -17,6 +17,17 @@ function exigirRecurso(nomeRecurso) {
   };
 }
 
+function exigirQualquerRecurso(nomesRecursos) {
+  const nomes = Array.isArray(nomesRecursos) ? nomesRecursos : [];
+  return (req, res, next) => {
+    const habilitado = nomes.some((nome) => configService.recursoHabilitado(nome));
+    if (habilitado) return next();
+    const nomePrincipal = nomes[0] || 'modulo';
+    return responderModuloNaoLicenciado(res, nomePrincipal);
+  };
+}
+
 module.exports = {
-  exigirRecurso
+  exigirRecurso,
+  exigirQualquerRecurso
 };

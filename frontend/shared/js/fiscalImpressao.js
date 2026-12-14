@@ -202,6 +202,7 @@ Total: R$ ${Number(total || 0).toFixed(2).replace('.', ',')}
 Desconto: R$ ${Number(desconto || 0).toFixed(2).replace('.', ',')}
 Acréscimo: R$ ${Number(venda.acrescimo || 0).toFixed(2).replace('.', ',')}
 ${clienteNome ? `Cliente: ${escapeHtmlCupom(clienteNome)}` : ''}
+${venda.origem_venda_nome ? `Origem: ${escapeHtmlCupom(venda.origem_venda_nome)}` : ''}
 ${linha}
 ESTE COMPROVANTE NÃO POSSUI VALOR FISCAL
 OBRIGADO PELA PREFERÊNCIA!
